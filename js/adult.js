@@ -356,6 +356,45 @@
     window.location.assign('guida.html');
   }
 
+  // Sezione della guida che spiega una sezione delle impostazioni (titolo della sezione → àncora in guida.html).
+  // Il testo sotto la voce resta di una frase: i dettagli si leggono qui, senza uscire dalle impostazioni.
+  const GUIDE_TOPICS = {
+    secTplTitle: 'schede-pronte', secMyTplTitle: 'modelli', secObfTitle: 'altre-app', secLayoutTitle: 'posizioni',
+    secLegendTitle: 'colori', secPrintTitle: 'stampa', secProfilesTitle: 'profili', secInstallTitle: 'installare',
+    secKeepOpenTitle: 'accesso-guidato', secVoiceTitle: 'voce', secSecurityTitle: 'pin', secPrivateTitle: 'pin-privacy',
+    secKeepDataTitle: 'conservazione', secSuggestTitle: 'previsione', secHabitsTitle: 'previsione',
+    habitsFileTitle: 'previsione', ctxTitle: 'contesti', ctxBuiltinTitle: 'contesti-pronti', secColorsTitle: 'aspetto',
+    secQuickTitle: 'pulsanti-rapidi', secTouchTitle: 'tocco', secSentenceOptTitle: 'frase', secBackupLocalTitle: 'backup',
+    secFolderTitle: 'backup-cartella', secBackupOnlineTitle: 'backup-online', secBackupRestoreTitle: 'ripristino',
+    secSourcesOnlineTitle: 'simboli',
+  };
+
+  // La guida si apre in una finestra sopra le impostazioni: chiudendola si torna dove si era
+  function openGuideTopic(anchor) {
+    el.dialog.classList.add('is-wide');
+    runPanelDialog({
+      title: t('secGuideTitle'),
+      className: 'guide-dialog',
+      build: () => {
+        const frame = document.createElement('iframe');
+        frame.className = 'guide-frame';
+        frame.title = t('secGuideTitle');
+        frame.src = `guida.html#${encodeURIComponent(anchor)}`;
+        return frame;
+      },
+    }).then(() => el.dialog.classList.remove('is-wide'));
+  }
+
+  function guideLink(anchor) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'guide-link';
+    link.textContent = `${t('guideLink')} ›`;
+    link.setAttribute('aria-label', t('guideLinkLabel'));
+    link.addEventListener('click', () => openGuideTopic(anchor));
+    return link;
+  }
+
   // ---------- Flussi del PIN ----------
   // store: archivio del PIN (quello delle impostazioni, oppure security.privatePin per la previsione);
   // texts: titolo e spiegazione propri della creazione
@@ -722,9 +761,12 @@
     const start = (event) => {
       if (event.type === 'pointerdown' && event.button !== 0) return;
       cancel();
-      // Durata 0: niente pressione lunga, il menu si apre al tocco (al rilascio, vedi «click») o con Invio
+      // Durata 0: niente pressione lunga, il menu si apre subito al tocco (non al rilascio: su Android una pressione
+      // un po' lunga annullerebbe il tocco e il menu non si aprirebbe) o con Invio
       if (holdMs <= 0) {
-        if (event.type === 'keydown') openMainMenu();
+        // Il dito che si alza sopra il menu appena aperto non sceglie una voce: il «click» va all'elemento comune
+        // tra pressione e rilascio (Chrome, Firefox) o ai tre puntini (Safari), mai alla voce
+        openMainMenu();
         return;
       }
       el.lock.classList.add('is-holding');
@@ -751,6 +793,7 @@
     el.lock.addEventListener('keyup', (event) => {
       if (event.key === 'Enter' || event.key === ' ') cancel();
     });
+    // Click senza pressione del dito (lettori di schermo, comandi vocali): con durata 0 apre il menu
     el.lock.addEventListener('click', () => { if (holdMs <= 0) openMainMenu(); });
     el.lock.addEventListener('contextmenu', (event) => event.preventDefault());
   }
@@ -806,6 +849,7 @@
       help.textContent = t(helpKey);
       wrap.append(help);
     }
+    if (GUIDE_TOPICS[titleKey]) wrap.append(guideLink(GUIDE_TOPICS[titleKey]));
     currentPanel.append(wrap);
     return wrap;
   }
@@ -1515,6 +1559,10 @@
         values: [['rounded', 'valRoundedCorners'], ['square', 'valSquare']] },
       { key: 'cellOpacity', labelKey: 'optCellOpacity', helpKey: 'optCellOpacityHelp',
         values: [['solid', 'valSolid'], ['translucent', 'valTranslucent']] },
+    ] },
+    // Evidenziazione al tocco: si salva con l'aspetto (nessun cambio di formato), ma è una riga della sezione
+    // Tocco › Scelta della tessera (inline: niente sezione propria, la aggiunge communication.js)
+    { titleKey: 'secTouchTitle', category: 'communication', inline: true, options: [
       { key: 'touchFeedback', labelKey: 'optTouchFeedback', helpKey: 'optTouchFeedbackHelp',
         values: [['on', 'valOn'], ['strong', 'valStrong'], ['off', 'valOff']] },
     ] },
@@ -1829,24 +1877,27 @@
   function renderAppearanceGroup(group) {
     const wrap = section(group.titleKey, group.helpKey);
     if (group.titleKey === 'grpCells') wrap.append(tileZoomRow());
-    group.options.forEach((opt) => {
-      const current = appearance[opt.key] || opt.values[0][0];
-      wrap.append(settingRow(opt.labelKey, opt.helpKey, segmented(opt.values, current, async (value) => {
-        // iPad/iPhone chiedono il permesso per i sensori di movimento: va chiesto subito, dentro il tocco
-        if (opt.key === 'shakeHome' && value === 'on' && window.DeviceMotionEvent
-          && typeof DeviceMotionEvent.requestPermission === 'function') {
-          try {
-            if ((await DeviceMotionEvent.requestPermission()) !== 'granted') return;
-          } catch (error) {
-            return;
-          }
+    group.options.forEach((opt) => wrap.append(appearanceRow(opt)));
+  }
+
+  // Riga di un'opzione dell'aspetto (anche fuori dalle sue sezioni, per esempio in Tocco)
+  function appearanceRow(opt) {
+    const current = appearance[opt.key] || opt.values[0][0];
+    return settingRow(opt.labelKey, opt.helpKey, segmented(opt.values, current, async (value) => {
+      // iPad/iPhone chiedono il permesso per i sensori di movimento: va chiesto subito, dentro il tocco
+      if (opt.key === 'shakeHome' && value === 'on' && window.DeviceMotionEvent
+        && typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          if ((await DeviceMotionEvent.requestPermission()) !== 'granted') return;
+        } catch (error) {
+          return;
         }
-        appearance = { ...appearance, [opt.key]: value };
-        applyAppearance();
-        await storage.set('appearance', appearance);
-        renderSettings();
-      })));
-    });
+      }
+      appearance = { ...appearance, [opt.key]: value };
+      applyAppearance();
+      await storage.set('appearance', appearance);
+      renderSettings();
+    }));
   }
 
   // Colore di sfondo della pagina: colori pronti + colore a piacere
@@ -2266,8 +2317,13 @@
     render: () => { if (!el.settings.hidden) renderSettings(); },
     // Sezione di opzioni dell'aspetto che appartiene a un'altra pagina (per ora: «Gesti» in Tocco)
     renderAppearanceGroup(titleKey) {
-      const group = APPEARANCE_GROUPS.find((g) => g.titleKey === titleKey);
+      const group = APPEARANCE_GROUPS.find((g) => g.titleKey === titleKey && !g.inline);
       if (group) renderAppearanceGroup(group);
+    },
+    // Riga di un'opzione dell'aspetto mostrata in un'altra sezione (per ora: evidenziazione al tocco in Tocco)
+    appearanceRow(key) {
+      const opt = APPEARANCE_OPTIONS.find((o) => o.key === key);
+      return opt ? appearanceRow(opt) : document.createTextNode('');
     },
     closeSettings,
     openSettings,

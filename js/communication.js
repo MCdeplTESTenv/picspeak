@@ -163,6 +163,8 @@
       'optHold', 'optHoldHelp', wrap);
     seg('repeatMs', [[0, 'valNo'], [500, 'valSec05'], [1000, 'valSec1'], [2000, 'valSec2']],
       'optRepeat', 'optRepeatHelp', wrap);
+    // Evidenziazione al tocco: si salva con l'aspetto, ma riguarda il tocco
+    wrap.append(ui.appearanceRow('touchFeedback'));
   }
 
   function renderSentenceSection() {
