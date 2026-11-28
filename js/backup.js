@@ -2,7 +2,7 @@
  * Backup completo di PicSpeak (Tappa 5, primo passo: backup locale in un file).
  *
  * Il file «.picspeak» è un archivio zip (scritto e letto da zip.js, senza librerie):
- *   manifest.json   { format: 'picspeak', kind: 'backup', formatVersion: 1, app, createdAt,
+ *   manifest.json   { format: 'picspeak', kind: 'backup', formatVersion: 1, app, appVersion, createdAt,
  *                     profile: { id, name }, device, parts: [...], encryption: null | {…} }
  *   boards.json     schede del profilo nel formato dei modelli; ogni immagine indica il suo file in images/
  *   images/N.ext    immagini e foto (PNG, JPEG o WebP), ognuna salvata una volta sola anche se la usano schede e modelli
@@ -55,7 +55,7 @@
   // Chiavi dell'archivio «settings» che entrano nel backup, divise tra aspetto e altre impostazioni
   const GROUP_KEYS = {
     appearance: ['colorMode', 'pageBackground', 'appearance', 'preset', 'labelCase', 'typeColors'],
-    settings: ['language', 'voice', 'communication', 'prediction', 'printOptions', 'lockPositions', 'symbolSources',
+    settings: ['language', 'voice', 'communication', 'prediction', 'printOptions', 'lockPositions', 'gridDefault', 'narrowGrid', 'symbolSources',
       'keepScreenOn', 'autoFullscreen', 'openSections', 'sectionState'],
   };
   const PACK_NAMES = { mulberry: 'Mulberry', openmoji: 'OpenMoji' };
@@ -138,6 +138,21 @@
       false,
       ['encrypt', 'decrypt'],
     );
+  }
+
+  /*
+   * Chiave pronta per le copie automatiche con password (backup in una cartella): la password si trasforma una volta
+   * sola (il calcolo è lento apposta) e la chiave, non leggibile dal codice, si riusa per ogni copia. Stesso formato
+   * dei file con password: si aprono con la password come gli altri.
+   */
+  async function makeSeal(password) {
+    if (!cryptoAvailable()) throw new BackupError('unsupported');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    return { key: await deriveKey(password, salt, ITERATIONS), salt, iterations: ITERATIONS };
+  }
+
+  function isSeal(value) {
+    return Boolean(value && typeof value === 'object' && value.key && value.salt instanceof Uint8Array);
   }
 
   // ---------- Impostazioni come dati semplici ----------
@@ -322,6 +337,9 @@
       kind: KIND,
       formatVersion: FORMAT_VERSION,
       app: 'PicSpeak',
+      // Versione pubblica del tool che ha creato il file (es. «1.0»): solo informativa. Per la compatibilità conta
+      // formatVersion; i backup creati prima del 26/11/2026 non hanno questo campo e si aprono come sempre.
+      appVersion: window.PicSpeak.version ? window.PicSpeak.version.number : undefined,
       createdAt: now.toISOString(),
       profile: { id: data.profile ? data.profile.id : null, name: profileName },
       // Nome del dispositivo scelto dall'adulto per il backup online (es. «Tablet di scuola»), altrimenti il tipo
@@ -333,12 +351,15 @@
     let archiveFiles;
     if (password) {
       const inner = new Uint8Array(await (await zip.create(files)).arrayBuffer());
-      const salt = crypto.getRandomValues(new Uint8Array(16));
+      // password: testo, oppure una chiave pronta (makeSeal) per le copie automatiche
+      const seal = isSeal(password) ? password : null;
+      const salt = seal ? seal.salt : crypto.getRandomValues(new Uint8Array(16));
+      const iterations = seal ? seal.iterations : ITERATIONS;
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const key = await deriveKey(password, salt, ITERATIONS);
+      const key = seal ? seal.key : await deriveKey(password, salt, iterations);
       const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, inner));
       manifest.encryption = {
-        cipher: 'AES-GCM', kdf: 'PBKDF2-SHA-256', iterations: ITERATIONS, salt: bytesToBase64(salt), iv: bytesToBase64(iv),
+        cipher: 'AES-GCM', kdf: 'PBKDF2-SHA-256', iterations, salt: bytesToBase64(salt), iv: bytesToBase64(iv),
       };
       archiveFiles = [{ name: 'data.bin', data: sealed, compress: false }];
     } else {
@@ -395,6 +416,10 @@
     return new BackupError('damaged');
   }
 
+  function cleanAppVersion(value) {
+    return typeof value === 'string' && /^\d{1,4}\.\d{1,4}$/.test(value) ? value : null;
+  }
+
   function cleanManifest(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BackupError('format');
     if (raw.format !== FORMAT || raw.kind !== KIND) throw new BackupError('format');
@@ -407,6 +432,8 @@
       profileId: typeof profile.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(profile.id) ? profile.id : null,
       name: cleanName(profile.name),
       device: cleanText(raw.device, 60),
+      // Versione del tool che ha creato il file: solo «numero.numero», altrimenti (o se manca) null
+      appVersion: cleanAppVersion(raw.appVersion),
       encryption: null,
     };
     if (raw.encryption) {
@@ -461,7 +488,7 @@
     return {
       info: {
         createdAt: created && !Number.isNaN(created.getTime()) ? created : null,
-        profileId: null, name: '', device: '', encryption: null, legacy: true,
+        profileId: null, name: '', device: '', appVersion: null, encryption: null, legacy: true,
       },
       archive,
     };
@@ -514,7 +541,10 @@
     }
     let plain;
     try {
-      const key = await deriveKey(String(password || ''), info.encryption.salt, info.encryption.iterations);
+      // Chiave pronta (prova delle copie automatiche): vale solo per i file creati con lei
+      const seal = isSeal(password) && password.salt.length === info.encryption.salt.length
+        && password.salt.every((b, i) => b === info.encryption.salt[i]) ? password : null;
+      const key = seal ? seal.key : await deriveKey(isSeal(password) ? '' : String(password || ''), info.encryption.salt, info.encryption.iterations);
       plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: info.encryption.iv }, key, sealed);
     } catch (error) {
       // AES-GCM controlla anche l'integrità: password sbagliata o file modificato
@@ -700,7 +730,11 @@
         const own = extra.find((h) => h.deviceId === cloud.deviceId());
         if (choice.habits === 'replace') await predict.importData({ ...(own || { pairs: [], days: [], months: [] }), contexts: [], base: [] }, 'replace-counts');
       } else {
-        await predict.importData(parts.habits, choice.habits === 'replace' ? 'replace' : 'merge');
+        // Backup dello stesso profilo (per esempio la copia automatica nella cartella o su Dropbox): «Unisci» non somma
+        // i tocchi che ci sono già, altrimenti le statistiche raddoppierebbero. Un backup di un altro profilo si somma
+        const same = Boolean(info && info.profileId && data.profile && info.profileId === data.profile.id);
+        const merge = same ? 'merge-max' : 'merge';
+        await predict.importData(parts.habits, choice.habits === 'replace' ? 'replace' : merge);
         // Conteggi di ogni dispositivo, ognuno sommato una volta sola
         if (extra) for (const habits of extra) await predict.importData(habits, 'merge');
       }
@@ -775,6 +809,7 @@
 
   window.PicSpeak.backup = {
     combineLatest,
+    makeSeal,
     fileName,
     deviceLabel,
     BackupError,

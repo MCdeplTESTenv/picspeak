@@ -163,7 +163,10 @@
       }
       return button;
     });
-    if (editing) {
+    // Griglia con righe fisse piena: niente "+" (la griglia non cresce); in modifica lo dice un avviso sopra la griglia
+    const full = editing && data.isFull(page);
+    showGridFull(full ? page : null);
+    if (editing && !full) {
       const add = document.createElement('button');
       add.type = 'button';
       add.className = 'symbol-cell add-cell';
@@ -180,10 +183,51 @@
       cells.push(add);
     }
 
-    el.grid.replaceChildren(...cells);
+    // Griglia con righe fisse, in modifica: le caselle vuote si vedono con un contorno tratteggiato, così si capisce
+    // dove si può lasciare una tessera (la prima casella libera è già della tessera "+"). Stanno sotto le tessere.
+    // Uno spazio vuoto bloccato invece è una cella «empty» bloccata: si disegna come le tessere (is-empty-cell).
+    const slots = [];
+    if (editing && data.hasFixedRows(page)) {
+      const used = new Set(page.cells.map((c) => `${c.row}:${c.col}`));
+      let first = true;
+      for (let row = 0; row < page.grid.rows; row += 1) {
+        for (let col = 0; col < page.grid.cols; col += 1) {
+          if (used.has(`${row}:${col}`)) continue;
+          if (first) { first = false; continue; }
+          // Toccandola si aggiunge una tessera proprio lì (dalla stessa finestra si può anche bloccare lo spazio vuoto)
+          const slot = document.createElement('button');
+          slot.type = 'button';
+          slot.className = 'grid-slot';
+          slot.setAttribute('aria-label', t('slotEmptyLabel'));
+          slot.dataset.row = String(row);
+          slot.dataset.col = String(col);
+          slots.push(slot);
+        }
+      }
+    }
+
+    el.grid.replaceChildren(...slots, ...cells);
     el.grid.dataset.count = String(cells.length);
     layoutGrid();
     applySuggestions();
+  }
+
+  // Avviso «Griglia piena (4×2)» sopra la griglia, solo con le impostazioni sbloccate (mai nella schermata del bambino)
+  let fullNode = null;
+  function showGridFull(page) {
+    if (!page) {
+      if (fullNode) fullNode.hidden = true;
+      return;
+    }
+    if (!fullNode) {
+      fullNode = document.createElement('p');
+      fullNode.className = 'grid-full-note';
+      fullNode.setAttribute('role', 'status');
+      el.grid.before(fullNode);
+    }
+    fullNode.textContent = t('gridFullNote').replace('{cols}', () => String(page.grid.cols))
+      .replace('{rows}', () => String(page.grid.fixedRows));
+    fullNode.hidden = false;
   }
 
   // Breve avviso in basso (es. «Spostata in Cibo»), letto anche dai lettori di schermo
@@ -352,6 +396,8 @@
   const MIN_COMFORT_WIDTH = 76;
   // Zoom delle tessere (percentuale della misura automatica): limiti e passo
   const ZOOM = { step: 10, min: 30, max: 300, minTile: 64 }; // minTile = bersaglio di tocco minimo
+  // Griglia fissa rispettata anche su schermi stretti (scelta dell'adulto): lato minimo, sotto si torna all'automatica
+  const NARROW_MIN_TILE = 32;
 
   // Misure della griglia come le vede il bambino in comunicazione, anche quando le impostazioni
   // sono sbloccate: si contano solo le tessere visibili (non quelle nascoste né la tessera "+")
@@ -430,14 +476,53 @@
     if (!data.isFixed(page)) return null;
     const cols = page.grid.cols;
     const cellW = (metrics.width - metrics.gap * (cols - 1)) / cols;
-    if (cellW < ZOOM.minTile) return null;
+    // Schermo troppo stretto per tessere da 64 px: di solito si torna alla disposizione automatica; se l'adulto ha
+    // scelto «Rispetta la griglia» (Schede › Disposizione e posizioni) le tessere si rimpiccioliscono, fino a un minimo
+    const keep = document.documentElement.dataset.narrowGrid === 'keep';
+    const minSide = keep ? NARROW_MIN_TILE : ZOOM.minTile;
+    if (cellW < minSide) return null;
     const placed = [...el.grid.querySelectorAll('.symbol-cell[data-row]:not(.reorder-ghost)')];
     // Le righe previste dalla pagina restano anche se le ultime tessere sono nascoste: le misure non cambiano
     let rows = Math.max(1, page.grid.rows || 1, ...placed.map((n) => Number(n.dataset.row) + 1));
     // In modifica la tessera "+" occupa la prima casella libera: se la griglia è piena serve una riga in più
-    if (el.grid.querySelector('.add-cell') && placed.length >= rows * cols) rows += 1;
+    if (el.grid.querySelector('.add-cell') && placed.length >= rows * cols && !data.hasFixedRows(page)) rows += 1;
+    // L'altezza resta almeno quella comoda in ogni caso (se non entra, la pagina scorre): «Rispetta la griglia»
+    // riguarda solo la larghezza delle colonne
     const cellH = Math.max(ZOOM.minTile, (metrics.height - metrics.gap * (rows - 1)) / rows);
     return { cols, rows, cellW, cellH };
+  }
+
+  /*
+   * Casella della griglia fissa sotto un punto dello schermo (per il trascinamento, reorder.js):
+   * { row, col } dentro le righe della pagina, oppure null se la griglia non è fissa su questo schermo.
+   */
+  function slotAt(x, y) {
+    const fixed = state.fixedLayout;
+    if (!fixed) return null;
+    const rect = el.grid.getBoundingClientRect();
+    const style = getComputedStyle(el.grid);
+    const left = rect.left + el.grid.clientLeft + parseFloat(style.paddingLeft);
+    const top = rect.top + el.grid.clientTop + parseFloat(style.paddingTop) - el.grid.scrollTop;
+    const clamp = (v, max) => Math.min(max, Math.max(0, v));
+    const col = clamp(Math.floor((x - left + fixed.gap / 2) / (fixed.cellW + fixed.gap)), fixed.cols - 1);
+    const row = clamp(Math.floor((y - top + fixed.gap / 2) / (fixed.cellH + fixed.gap)), fixed.rows - 1);
+    return { row, col };
+  }
+
+  /*
+   * Larghezza che avrebbe una tessera con un certo numero di colonne nello spazio della griglia di questo schermo
+   * (misurato ora: cambia ruotando il dispositivo o la finestra). Serve agli avvisi delle impostazioni.
+   */
+  function tileWidthFor(cols) {
+    const metrics = gridMetrics();
+    if (!(metrics.width > 0)) return null;
+    return (metrics.width - metrics.gap * (cols - 1)) / cols;
+  }
+
+  // La tessera sarebbe più piccola della misura comoda (bersaglio di tocco minimo)
+  function tooSmallFor(cols) {
+    const width = tileWidthFor(cols);
+    return width !== null && width < ZOOM.minTile;
   }
 
   function layoutGrid() {
@@ -445,8 +530,9 @@
     if (!el.grid.childElementCount) return;
     const fixed = fixedLayout(metrics);
     state.fixed = Boolean(fixed);
+    state.fixedLayout = fixed ? { ...fixed, gap: metrics.gap } : null;
     el.grid.classList.toggle('is-fixed-grid', state.fixed);
-    el.grid.querySelectorAll('.symbol-cell:not(.reorder-ghost)').forEach((node) => {
+    el.grid.querySelectorAll('.symbol-cell:not(.reorder-ghost), .grid-slot').forEach((node) => {
       if (fixed && node.dataset.row !== undefined) {
         node.style.gridRow = String(Number(node.dataset.row) + 1);
         node.style.gridColumn = String(Number(node.dataset.col) + 1);
@@ -460,9 +546,13 @@
       el.grid.style.justifyContent = '';
       el.grid.style.gridAutoRows = `${fixed.cellH}px`;
       el.grid.style.setProperty('--cell-size', `${Math.min(fixed.cellW, fixed.cellH)}px`);
+      // «Rispetta la griglia» su schermo stretto: anche la misura minima delle tessere scende, così non si sovrappongono
+      if (fixed.cellW < ZOOM.minTile) el.grid.style.setProperty('--min-cell', `${Math.floor(fixed.cellW)}px`);
+      else el.grid.style.removeProperty('--min-cell');
       fitLabels();
       return;
     }
+    el.grid.style.removeProperty('--min-cell');
     const auto = autoLayout(metrics);
     const zoom = currentZoom();
     let { cols, cellW, cellH } = auto;
@@ -588,7 +678,58 @@
     return state.mode === 'child' && (options.activation === 'press' || options.holdMs > 0);
   }
 
+  // Scelta tra più azioni in una finestra delle impostazioni: [{ value, label, help }] → valore o null
+  function chooseAction(title, help, options) {
+    const ui = window.PicSpeak.settingsUi;
+    if (!ui) return Promise.resolve(null);
+    return ui.runPanelDialog({
+      title,
+      help,
+      className: 'choice-dialog',
+      build(close) {
+        const box = document.createElement('div');
+        box.className = 'choice-options';
+        options.forEach((opt, index) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `choice-option${index === 0 ? ' is-primary' : ''}`;
+          const strong = document.createElement('strong');
+          strong.textContent = opt.label;
+          const small = document.createElement('small');
+          small.textContent = opt.help;
+          btn.append(strong, small);
+          btn.addEventListener('click', () => close(opt.value));
+          box.append(btn);
+        });
+        return box;
+      },
+    });
+  }
+
+  /*
+   * Griglia fissa, in modifica: tocco su uno spazio vuoto bloccato: «Sblocca lo spazio» o «Aggiungi una tessera qui»
+   * (lo spazio si sblocca e la tessera va lì). Le caselle libere invece aprono subito la creazione della tessera.
+   */
+  async function emptySlotChoice(row, col) {
+    const pageId = state.pageId;
+    const choice = await chooseAction(t('slotLockedTitle'), t('slotLockedHelp'), [
+      { value: 'unlock', label: t('slotUnlock'), help: t('slotUnlockHelp') },
+      { value: 'add', label: t('slotAddHere'), help: t('slotAddHereHelp') },
+    ]);
+    if (!choice || state.mode !== 'adult' || state.pageId !== pageId) return;
+    await data.setEmptySlot(pageId, row, col, false);
+    renderGrid();
+    if (choice === 'add' && window.PicSpeak.editor) window.PicSpeak.editor.add(pageId, { row, col });
+  }
+
   function onCellTap(event) {
+    const slot = event.target.closest('.grid-slot');
+    if (slot && state.mode === 'adult' && !state.preview) {
+      // Griglia fissa: ogni casella libera aggiunge una tessera proprio lì (lo spazio si blocca dalla stessa finestra)
+      flash(slot);
+      if (window.PicSpeak.editor) window.PicSpeak.editor.add(state.pageId, { row: Number(slot.dataset.row), col: Number(slot.dataset.col) });
+      return;
+    }
     const cell = event.target.closest('.symbol-cell');
     if (!cell) return;
     // Impostazioni sbloccate: il tocco apre la modifica della tessera (o ne aggiunge una);
@@ -607,6 +748,10 @@
       }
       const page = data.page(state.pageId);
       const item = page && page.cells.find((c) => c.id === cell.dataset.id);
+      if (item && item.kind === 'empty' && !state.preview) {
+        emptySlotChoice(item.row, item.col);
+        return;
+      }
       if (item && item.kind === 'folder' && !event.target.closest('.folder-edit') && !state.preview) {
         openFolder(item.targetPageId);
         return;
@@ -928,6 +1073,8 @@
     refreshTexts,
     layoutGrid,
     renderGrid,
+    slotAt,
+    tooSmallFor,
     goToPage,
     openFolder,
     goUp,

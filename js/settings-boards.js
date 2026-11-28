@@ -10,6 +10,7 @@
   const t = i18n.t;
 
   const LOCK_KEY = 'lockPositions';
+  const NARROW_KEY = 'narrowGrid';
   // Stato di un'operazione lunga (download dei pittogrammi, applicazione di un modello)
   let busy = null; // { text } mentre lavora
   let notice = null; // { text, error } esito dell'ultima operazione
@@ -41,6 +42,14 @@
 
   async function restoreLock() {
     applyLock((await storage.get(LOCK_KEY)) === 'on');
+    applyNarrow(await storage.get(NARROW_KEY));
+    // La griglia può essere già disegnata: si ridispone con la scelta salvata
+    if (document.documentElement.dataset.narrowGrid === 'keep') app.layoutGrid();
+  }
+
+  // Griglia fissa su schermi stretti: «fit» (adatta allo schermo, iniziale) o «keep» (rispetta la griglia)
+  function applyNarrow(value) {
+    document.documentElement.dataset.narrowGrid = value === 'keep' ? 'keep' : 'fit';
   }
 
   // ---------- Finestre ----------
@@ -418,41 +427,103 @@
     wrap.append(tools, el('p', 'settings-help', t('obfLicenseNote')));
   }
 
-  function renderLayoutSection() {
-    const page = data.page(app.pageId) || data.page(data.homePageId);
-    if (!page) return;
+  function stepper(value, min, max, fewerKey, moreKey, onSet) {
+    const box = el('div', 'stepper');
+    const minus = el('button', 'stepper-btn', '−');
+    minus.type = 'button';
+    minus.setAttribute('aria-label', t(fewerKey));
+    minus.disabled = value <= min;
+    minus.addEventListener('click', () => onSet(value - 1));
+    const plus = el('button', 'stepper-btn', '+');
+    plus.type = 'button';
+    plus.setAttribute('aria-label', t(moreKey));
+    plus.disabled = value >= max;
+    plus.addEventListener('click', () => onSet(value + 1));
+    box.append(minus, el('span', 'stepper-value', String(value)), plus);
+    return box;
+  }
+
+  /*
+   * Scelte di una griglia: automatica o fissa; se fissa, colonne e righe (libere o in numero fisso).
+   * layout = { fixed, cols, rows } (rows 0 = righe libere); onChange riceve la nuova disposizione.
+   * count (facoltativo): tessere della cartella. Con le righe fisse la griglia non cresce, quindi non si scelgono
+   * meno righe di quante ne servono per tenerle tutte: il «−» si ferma e una nota spiega cosa fare.
+   */
+  function gridControls(wrap, layout, onChange, { withHelp = true, count = 0 } = {}) {
+    const help = (key) => (withHelp ? key : null);
+    const cols = layout.cols || data.DEFAULT_COLS;
+    const need = (c) => (count ? Math.ceil(count / c) : 1);
+    wrap.append(ui.settingRow('optLayout', help('optLayoutHelp'), ui.segmented(
+      [['auto', 'valLayoutAuto'], ['fixed', 'valLayoutFixed']], layout.fixed ? 'fixed' : 'auto',
+      (value) => onChange({ fixed: value === 'fixed', cols, rows: 0 }),
+    )));
+    if (!layout.fixed) return;
+    wrap.append(ui.settingRow('optColumns', help(layout.rows ? 'optColumnsRowsHelp' : 'optColumnsHelp'),
+      stepper(cols, 1, 12, 'layoutFewer', 'layoutMore', (value) => onChange({
+        ...layout, cols: value, rows: layout.rows ? Math.min(12, Math.max(layout.rows, need(value))) : 0,
+      }))));
+    // Righe fisse: griglia completa, le tessere restano nelle loro caselle e si possono lasciare spazi vuoti
+    const minRows = Math.min(12, need(cols));
+    const rowsBox = el('div', 'grid-rows-control');
+    rowsBox.append(ui.segmented([['free', 'valRowsFree'], ['fixed', 'valRowsFixed']], layout.rows ? 'fixed' : 'free',
+      (value) => onChange({ ...layout, rows: value === 'fixed' ? Math.min(12, Math.max(minRows, layout.suggestedRows || 4)) : 0 })));
+    if (layout.rows) {
+      rowsBox.append(stepper(layout.rows, minRows, 12, 'layoutFewerRows', 'layoutMoreRows', (value) => onChange({ ...layout, rows: value })));
+    }
+    wrap.append(ui.settingRow('optRows', help('optRowsHelp'), rowsBox));
+    // Su questo schermo le colonne non entrano con tessere comode: si dice cosa succede (misura presa ora)
+    if (app.tooSmallFor && app.tooSmallFor(cols)) {
+      const keep = document.documentElement.dataset.narrowGrid === 'keep';
+      wrap.append(el('p', 'settings-help grid-narrow-note', format(keep ? 'gridNarrowKeepNote' : 'gridNarrowFitNote', { cols })));
+    }
+    if (layout.rows && count && layout.rows <= minRows) {
+      wrap.append(el('p', 'settings-help grid-min-note', format('gridMinRows', { count, cols, rows: minRows })));
+    }
+  }
+
+  function pageName(p) {
+    return p.id === data.homePageId ? t('homeLabel') : p.title;
+  }
+
+  // Elenco di nomi in un paragrafo: titolo in grassetto e nomi come testo semplice
+  function namesNote(titleKey, pages, className) {
+    const note = el('p', `settings-help ${className}`);
+    note.append(el('strong', null, t(titleKey)), document.createTextNode(` ${pages.map(pageName).join(', ')}`));
+    return note;
+  }
+
+  async function renderLayoutSection() {
     const wrap = ui.section('secLayoutTitle', 'secLayoutHelp');
-    wrap.append(el('p', 'tpl-page-name', format('layoutPage', { page: page.title })));
-    const fixed = data.isFixed(page);
-    wrap.append(ui.settingRow('optLayout', 'optLayoutHelp', ui.segmented(
-      [['auto', 'valLayoutAuto'], ['fixed', 'valLayoutFixed']], fixed ? 'fixed' : 'auto',
+    // La sezione è già al suo posto nella pagina; il contenuto arriva dopo aver letto la griglia generale
+    const general = await data.gridDefault();
+    const custom = await data.customLayoutPages();
+    const overflow = data.overflowPages();
+
+    // Griglia generale: vale per la Home e per le cartelle che non ne hanno una propria (si sceglie nella cartella)
+    wrap.append(el('h4', null, t('gridGeneralTitle')));
+    const homeRows = data.page(data.homePageId) ? data.page(data.homePageId).grid.rows : 4;
+    gridControls(wrap, { ...general, suggestedRows: homeRows }, async (next) => {
+      const changed = await data.setGridDefault(next);
+      if (changed) app.notice(format('gridAppliedPages', { count: changed }));
+      app.renderGrid();
+      ui.render();
+    });
+    if (custom.length) wrap.append(namesNote('gridCustomPages', custom, 'grid-custom-list'));
+    else wrap.append(el('p', 'settings-help grid-custom-list', t('gridNoCustomPages')));
+    // Cartelle con più tessere della griglia scelta: le tengono tutte, in righe in più (nessuna tessera tolta)
+    if (overflow.length) wrap.append(namesNote('gridOverflowPages', overflow, 'grid-overflow-list'));
+    // Schermi stretti (telefono in verticale): adattare allo schermo o rispettare la griglia con tessere più piccole
+    const narrow = document.documentElement.dataset.narrowGrid === 'keep' ? 'keep' : 'fit';
+    wrap.append(ui.settingRow('optNarrowGrid', 'optNarrowGridHelp', ui.segmented(
+      [['fit', 'valNarrowFit'], ['keep', 'valNarrowKeep']], narrow,
       async (value) => {
-        await data.setPageLayout(page.id, { fixed: value === 'fixed', cols: page.grid.cols });
-        app.renderGrid();
+        applyNarrow(value);
+        await storage.set(NARROW_KEY, value);
+        app.layoutGrid();
         ui.render();
       },
     )));
-    if (fixed) {
-      const stepper = el('div', 'stepper');
-      const set = async (cols) => {
-        await data.setPageLayout(page.id, { fixed: true, cols });
-        app.renderGrid();
-        ui.render();
-      };
-      const minus = el('button', 'stepper-btn', '−');
-      minus.type = 'button';
-      minus.setAttribute('aria-label', t('layoutFewer'));
-      minus.disabled = page.grid.cols <= 1;
-      minus.addEventListener('click', () => set(page.grid.cols - 1));
-      const value = el('span', 'stepper-value', String(page.grid.cols));
-      const plus = el('button', 'stepper-btn', '+');
-      plus.type = 'button';
-      plus.setAttribute('aria-label', t('layoutMore'));
-      plus.disabled = page.grid.cols >= 12;
-      plus.addEventListener('click', () => set(page.grid.cols + 1));
-      stepper.append(minus, value, plus);
-      wrap.append(ui.settingRow('optColumns', 'optColumnsHelp', stepper));
-    }
+
     const locked = document.documentElement.dataset.lockPositions === 'on';
     wrap.append(ui.settingRow('optLockPositions', 'optLockPositionsHelp', ui.segmented(
       [['off', 'valNo'], ['on', 'valYes']], locked ? 'on' : 'off',
@@ -846,7 +917,7 @@
     ],
   }, 'boards');
 
-  window.PicSpeak.boardsUi = { saveFolderAsTemplate };
+  window.PicSpeak.boardsUi = { saveFolderAsTemplate, gridControls };
 
   restoreLock();
 })();

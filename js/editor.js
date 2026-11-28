@@ -128,7 +128,80 @@
     dialog.replaceChildren();
   }
 
-  function openEditor({ pageId, cell, isNew }) {
+  /*
+   * Ordine della finestra: in alto le cose di ogni volta (tipo, parola, immagine), poi tipo di parola e colore;
+   * le scelte usate di rado in una sola parte «Altre opzioni», chiusa all'inizio e aperta da sola se una di esse
+   * ha un valore diverso dal solito (così una tessera nascosta o bloccata non passa inosservata). Elimina in fondo.
+   */
+  // Parte che si apre e si chiude con la freccia, come le sezioni delle impostazioni
+  function collapsible(titleKey, className) {
+    const wrap = el('section', `settings-section is-collapsible editor-more ${className}`);
+    const head = el('h3');
+    const toggle = el('button', 'section-toggle');
+    toggle.type = 'button';
+    const arrow = el('span', 'section-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    toggle.append(arrow, el('span', null, t(titleKey)));
+    toggle.addEventListener('click', () => setMore(wrap, wrap.classList.contains('is-collapsed')));
+    head.append(toggle);
+    wrap.append(head);
+    return wrap;
+  }
+
+  function arrangeForm(form, parts, open, openLook) {
+    const q = (sel) => form.querySelector(`:scope ${sel}`);
+    // Tipo di parola e colore: chiusa, aperta da sola se il colore è stato scelto a mano
+    const look = collapsible('editorLook', 'editor-look');
+    look.append(parts.typeField, parts.colorField);
+    const more = collapsible('editorMore', 'editor-options');
+    const body = [parts.speakField, parts.optionsField, q('> .editor-grid'), q('> .editor-place-field'),
+      q('> .editor-manage'), q('> .editor-manage-hint')].filter(Boolean);
+    // «Salva tra i miei modelli» (cartella): dentro, vicino alla griglia della cartella
+    const saveTemplate = q('> .editor-open-row .editor-save-template');
+    if (saveTemplate) {
+      const row = el('div', 'editor-actions-row');
+      row.append(saveTemplate);
+      body.splice(3, 0, row);
+    }
+    more.append(...body);
+    // Elimina fuori, in fondo, staccata da «Salva»
+    const remove = more.querySelector('.editor-manage .dlg-btn-danger');
+    const removeRow = el('div', 'editor-actions-row editor-delete-row');
+    if (remove) removeRow.append(remove);
+    // Pulsanti piccoli in alto: «Più tessere insieme» e «Blocca questo spazio vuoto» su una riga sola
+    const quick = el('div', 'editor-actions-row editor-quick-row');
+    [q('> .editor-bulk-row button'), q('> .editor-empty-slot button')].filter(Boolean).forEach((b) => quick.append(b));
+    const top = [form.querySelector(':scope > h2'), q('> .editor-open-row'), q('> .editor-open-hint'),
+      q('> .segmented'), quick.childElementCount ? quick : null, q('> .editor-empty-hint')].filter(Boolean);
+    [q('> .editor-bulk-row'), q('> .editor-empty-slot')].filter(Boolean).forEach((n) => n.remove());
+    form.replaceChildren(...top, parts.labelField, parts.imageField, look, more,
+      ...(remove ? [removeRow] : []), parts.error, parts.actions);
+    setMore(look, openLook);
+    setMore(more, open);
+  }
+
+  function setMore(more, open) {
+    more.classList.toggle('is-collapsed', !open);
+    more.querySelector('.section-toggle').setAttribute('aria-expanded', String(open));
+  }
+
+  function openMore(form) {
+    const more = form.querySelector('.editor-options');
+    if (more) setMore(more, true);
+  }
+
+  // Prima casella libera della griglia con righe fisse, in ordine di lettura: è quella della tessera «+»
+  function firstFreeSlot(page) {
+    const used = new Set(page.cells.map((c) => `${c.row}:${c.col}`));
+    for (let row = 0; row < page.grid.rows; row += 1) {
+      for (let col = 0; col < page.grid.cols; col += 1) {
+        if (!used.has(`${row}:${col}`)) return { row, col };
+      }
+    }
+    return null;
+  }
+
+  function openEditor({ pageId, cell, isNew, slot }) {
     const draft = {
       kind: cell ? cell.kind : 'symbol',
       label: cell ? cell.label : '',
@@ -165,7 +238,8 @@
           boardsUi.saveFolderAsTemplate(cell.targetPageId, name);
         }, 'editor-save-template'));
       }
-      form.append(openRow, el('small', 'editor-hint', t('editorFolderTapHint')));
+      openRow.classList.add('editor-open-row');
+      form.append(openRow, el('small', 'editor-hint editor-open-hint', t('editorFolderTapHint')));
     }
 
     // Tipo di tessera (solo per una nuova): simbolo o cartella
@@ -189,8 +263,31 @@
       form.append(bulkRow);
     }
 
+    // Tessera nuova dal «+» in una griglia con righe fisse: la casella del «+» si può anche lasciare vuota
+    // (come dalle caselle tratteggiate); il «+» passa alla casella libera successiva, le tessere restano ferme
+    const plusPage = isNew ? data.page(pageId) : null;
+    const plusSlot = plusPage && data.hasFixedRows(plusPage) ? (slot || firstFreeSlot(plusPage)) : null;
+    if (plusSlot) {
+      const emptyRow = el('div', 'editor-actions-row editor-empty-slot');
+      emptyRow.append(actionButton(t('slotLock'), async () => {
+        const started = labelInput.value.trim() || speakInput.value.trim() || draft.pending || draft.newImageBlob
+          || draft.imageId;
+        const ui = window.PicSpeak.settingsUi;
+        if (started && ui && !(await ui.runDialog({
+          title: t('slotLockDiscardTitle'), help: t('slotLockDiscardHelp'),
+          primary: t('slotLock'), secondary: t('cancel'),
+        }))) return;
+        if (app.mode !== 'adult') return;
+        await data.setEmptySlot(pageId, plusSlot.row, plusSlot.col, true);
+        close();
+        app.renderGrid();
+      }));
+      form.append(emptyRow, el('small', 'editor-hint editor-empty-hint', t('slotLockPlusHelp')));
+    }
+
     const labelInput = textInput(draft.label, MAX_LABEL);
-    form.append(field(t('editorLabel'), labelInput));
+    const labelField = field(t('editorLabel'), labelInput);
+    form.append(labelField);
 
     const speakInput = textInput(draft.speak, 80);
     speakInput.placeholder = t('editorSpeakPlaceholder');
@@ -346,6 +443,16 @@
     rowHidden.append(el('span', null, t('editorHidden')), hiddenChoice);
     const rowLocked = el('div', 'editor-option');
     rowLocked.append(el('span', null, t('editorLocked')), lockedChoice);
+    // «Blocca la posizione di tutte le tessere» attivo: decide l'impostazione generale. La voce si vede bloccata,
+    // grigia e non si tocca; la nota dice da dove viene e cosa succede togliendola (la scelta della tessera resta)
+    if (document.documentElement.dataset.lockPositions === 'on') {
+      rowLocked.classList.add('is-overridden');
+      lockedChoice.querySelectorAll('button').forEach((b) => {
+        b.disabled = true;
+        b.setAttribute('aria-pressed', String(b.dataset.value === 'yes'));
+      });
+      rowLocked.append(el('small', 'editor-hint', t(draft.locked ? 'editorLockedByAllOwn' : 'editorLockedByAll')));
+    }
     optionsField.append(rowHidden, rowLocked);
     // Solo per le cartelle: leggere o no il nome quando si apre
     const silentChoice = segmentedChoice([['yes', t('valYes')], ['no', t('valNo')]], draft.silent ? 'no' : 'yes',
@@ -356,6 +463,54 @@
     optionsField.append(rowSilent);
     form.append(optionsField);
 
+    // Cartella esistente: la griglia della sua pagina, «Come la generale» o «Personalizzata» (si salva con «Salva»)
+    const folderPage = !isNew && cell.kind === 'folder' ? data.page(cell.targetPageId) : null;
+    const boardsUi = window.PicSpeak.boardsUi;
+    if (folderPage && boardsUi) {
+      const gridField = el('div', 'editor-block editor-grid');
+      gridField.append(el('span', 'editor-block-title', t('editorGrid')));
+      const gridBox = el('div', 'editor-grid-box');
+      gridField.append(gridBox);
+      form.append(gridField);
+      const own = data.layoutOf(folderPage);
+      const describe = (layout) => {
+        if (!layout.fixed) return t('valLayoutAuto');
+        return layout.rows ? `${layout.cols} × ${layout.rows}` : t('gridColsOnly').replace('{cols}', () => String(layout.cols));
+      };
+      const renderGrid = () => {
+        gridBox.replaceChildren();
+        gridBox.append(segmentedChoice([['general', t('valGridGeneral')], ['custom', t('valGridCustom')]], draft.gridMode,
+          (value) => {
+            draft.gridMode = value;
+            // «Personalizzata» parte dai valori della griglia generale (o da quelli della cartella, se già sua)
+            if (value === 'custom' && !draft.layout) draft.layout = { ...draft.general };
+            renderGrid();
+          }));
+        if (draft.gridMode === 'general') {
+          gridBox.append(el('small', 'editor-hint', t('editorGridGeneralHint').replace('{grid}', () => describe(draft.general))));
+        } else {
+          boardsUi.gridControls(gridBox, { ...draft.layout, suggestedRows: folderPage.grid.rows }, (next) => {
+            draft.layout = next;
+            renderGrid();
+          }, { withHelp: false, count: folderPage.cells.length });
+        }
+        // Griglia fissa: come si comporta su schermi stretti (scelta generale, qui solo da leggere)
+        const effective = draft.gridMode === 'general' ? draft.general : draft.layout;
+        if (effective && effective.fixed) {
+          const keep = document.documentElement.dataset.narrowGrid === 'keep';
+          gridBox.append(el('small', 'editor-hint editor-narrow-hint',
+            t('editorGridNarrowHint').replace('{value}', () => t(keep ? 'valNarrowKeep' : 'valNarrowFit'))));
+        }
+      };
+      data.gridDefault().then((general) => {
+        draft.general = general;
+        draft.gridMode = data.sameLayout(own, general) ? 'general' : 'custom';
+        if (draft.gridMode === 'custom') openMore(form);
+        draft.layout = draft.gridMode === 'custom' ? own : null;
+        renderGrid();
+      }).catch(() => { gridField.hidden = true; }); // senza griglia generale la voce non si mostra (nulla si cambia)
+    }
+
     // Dove si trova (tessere esistenti): scegliendo un'altra cartella la tessera si sposta lì
     if (!isNew) {
       const placeField = el('div', 'editor-block');
@@ -364,6 +519,8 @@
         const option = el('option', null, `${'\u00a0\u00a0\u00a0'.repeat(depth)}${depth ? '› ' : ''}${depth ? title : t('editorPlaceHome')}`);
         option.value = id;
         option.disabled = id !== pageId && !data.canMoveCellTo(pageId, cell.id, id);
+        // Cartella con la griglia piena (righe fisse): non ci entra nulla, e si dice perché
+        if (id !== pageId && data.isFull(data.page(id))) option.textContent += ` (${t('editorPlaceFull')})`;
         option.selected = id === pageId;
         select.append(option);
       });
@@ -375,6 +532,7 @@
         select.value = pageId;
       }
       select.addEventListener('change', () => { draft.placePageId = select.value; });
+      placeField.classList.add('editor-place-field');
       placeField.append(field(t('editorPlace'), select), el('small', 'editor-hint', t('editorPlaceHint')));
       form.append(placeField);
     }
@@ -401,7 +559,8 @@
           if (await confirmDelete(pageId, cell.id)) close();
         }, 'dlg-btn-danger'),
       );
-      form.append(manage, el('small', 'editor-hint', canMove ? t('editorMoveHint') : t('editorMoveLocked')));
+      manage.classList.add('editor-manage');
+      form.append(manage, el('small', 'editor-hint editor-manage-hint', canMove ? t('editorMoveHint') : t('editorMoveLocked')));
     }
 
     const error = el('p', 'dialog-error');
@@ -445,20 +604,28 @@
       }
       const speak = speakInput.value.trim().slice(0, 80) || null;
       if (isNew && draft.kind === 'folder') {
-        const { cell: folderCell } = await data.addFolder(pageId, label);
+        const { cell: folderCell } = await data.addFolder(pageId, label, slot);
         await data.updateCell(pageId, folderCell.id, {
           color: draft.color, imageId, hidden: draft.hidden, locked: draft.locked, silent: draft.silent,
         });
       } else if (isNew) {
         await data.addCell(pageId, {
           label, speak, wordType: draft.wordType, color: draft.color, imageId,
-          hidden: draft.hidden, locked: draft.locked,
+          hidden: draft.hidden, locked: draft.locked, ...(slot || {}),
         });
       } else {
         const changes = { label, color: draft.color, imageId, hidden: draft.hidden, locked: draft.locked };
         if (cell.kind !== 'folder') Object.assign(changes, { speak, wordType: draft.wordType });
         else changes.silent = draft.silent;
         await data.updateCell(pageId, cell.id, changes);
+        // Griglia della cartella: solo se è cambiata
+        if (folderPage && draft.general) {
+          const before = data.layoutOf(folderPage);
+          const next = draft.gridMode === 'general' || !draft.layout ? draft.general : draft.layout;
+          if (!data.sameLayout(before, data.cleanLayout(next))) {
+            await data.setPageLayout(folderPage.id, next);
+          }
+        }
         // Spostata in un'altra cartella
         if (draft.placePageId && draft.placePageId !== pageId) {
           const moved = await data.moveCellToPage(pageId, cell.id, draft.placePageId);
@@ -477,6 +644,8 @@
       app.renderGrid();
     });
 
+    arrangeForm(form, { labelField, imageField, typeField, colorField, speakField, optionsField, error, actions },
+      isNew ? false : Boolean(draft.speak || draft.hidden || cell.locked || draft.silent), Boolean(draft.color));
     dialog.oncancel = (event) => { event.preventDefault(); close(); };
     dialog.replaceChildren(form);
     dialog.showModal();
@@ -534,8 +703,9 @@
       const cell = page && page.cells.find((c) => c.id === cellId);
       if (cell) openEditor({ pageId, cell, isNew: false });
     },
-    add(pageId) {
-      openEditor({ pageId, cell: null, isNew: true });
+    // slot (facoltativo): casella della griglia fissa in cui mettere la tessera nuova
+    add(pageId, slot) {
+      openEditor({ pageId, cell: null, isNew: true, slot });
     },
     close,
   };

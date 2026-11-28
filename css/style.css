@@ -439,6 +439,8 @@ a.link-btn { display: inline-flex; align-items: center; justify-content: center;
 .menu-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .menu-item-text strong { font-size: 20px; }
 .menu-item-text span { color: var(--text-muted); font-size: 15px; line-height: 1.3; }
+/* Versione di PicSpeak in fondo al menu dei tre puntini */
+.menu-version { margin: 14px 0 0; text-align: center; color: var(--text-muted); font-size: 15px; }
 
 /* Crediti aperti dal menu: possono essere lunghi, la finestra scorre */
 .pin-dialog:has(.credits-dialog) { width: min(94vw, 620px); }
@@ -522,6 +524,22 @@ a.link-btn { display: inline-flex; align-items: center; justify-content: center;
 .settings-section h3 { margin: 0; font-size: 20px; }
 .settings-section h4 { margin: 8px 0 0; font-size: 17px; }
 .settings-help { margin: 0; color: var(--text-muted); line-height: 1.45; }
+.guide-link {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.pin-dialog.is-wide { width: min(96vw, 900px); }
+.guide-dialog { padding: 16px; }
+.guide-frame { width: 100%; height: min(68vh, 900px); border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .settings-list { margin: 0; padding-left: 22px; line-height: 1.5; }
 .settings-list li + li { margin-top: 4px; }
 
@@ -687,6 +705,7 @@ a.link-btn { display: inline-flex; align-items: center; justify-content: center;
 }
 .settings-nav-btn .nav-chevron { margin-left: auto; color: var(--text-muted); display: none; }
 .settings-nav-btn[aria-current="true"] { background: color-mix(in srgb, var(--focus) 12%, transparent); color: var(--focus); }
+.settings-version { margin: 0 0 10px; font-size: 20px; font-weight: 700; }
 .settings-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .settings-panel-title { margin: 4px 0 0; font-size: 26px; }
 .settings-panel-intro { margin: -8px 0 0; color: var(--text-muted); }
@@ -906,7 +925,9 @@ body { background: var(--page-bg, var(--bg)); }
 body > .sentence-bar { order: 1; }
 body > .page-nav { order: 2; }
 body > .symbol-grid { order: 3; }
+body > .grid-full-note { order: 3; }
 body > .adult-bar { order: 0; }
+body > .storage-warning { order: 0; }
 [data-sentence-position="bottom"] body > .sentence-bar { order: 4; border-bottom: 0; border-top: 2px solid var(--border); }
 
 /* Pulsanti della frase a sinistra (utile per chi usa la mano sinistra) */
@@ -1350,7 +1371,25 @@ body > .adult-bar { order: 0; }
 }
 .stepper-btn { width: 40px; font-size: 20px; border-radius: 6px; }
 .stepper-btn:disabled { opacity: 0.35; }
-.stepper-value { min-width: 64px; padding: 0 8px; font-size: 14px; background: #ffffff; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
+.stepper-value { display: inline-flex; align-items: center; justify-content: center; min-width: 64px; padding: 0 8px; font-size: 14px; background: #ffffff; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15); }
+/* Righe della griglia: «Libere / Fisse» e, con le righe fisse, il loro numero */
+.grid-rows-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grid-custom-list strong { color: #3a3f47; }
+/* Griglia piena (righe fisse), solo in modifica: avviso sopra la griglia (app.js) */
+.grid-full-note {
+  margin: 0 16px 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #fff4e0;
+  color: #6b4200;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.grid-full-note[hidden] { display: none; }
+body:not(.mode-adult) .grid-full-note { display: none; }
+/* Griglia della cartella nella sua finestra: stesse scelte della griglia generale */
+.editor-grid-box { display: flex; flex-direction: column; gap: 8px; }
+.editor-grid-box .setting-row { padding: 6px 0; }
 /* Su telefono le scelte a segmenti si dispongono in colonne regolari a tutta larghezza */
 @media (max-width: 720px) {
   .segmented { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); width: 100%; }
@@ -1452,6 +1491,9 @@ body > .adult-bar { order: 0; }
 .editor-preview-empty { color: #8a9099; font-size: 13px; text-align: center; padding: 8px; }
 .editor-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .editor-option { display: flex; flex-direction: column; gap: 6px; }
+/* Voce decisa da un'impostazione generale: grigia e non modificabile, con la nota che spiega da dove viene */
+.editor-option.is-overridden > span, .editor-option.is-overridden .segmented { opacity: 0.55; }
+.editor-option.is-overridden .segmented button { cursor: not-allowed; }
 .dlg-btn-danger { color: #b3261e; border-color: #e3b4b1; }
 /* Pulsante che conferma una cancellazione definitiva */
 .dlg-btn-primary.dlg-btn-destructive { background: #b3261e; border-color: #b3261e; color: #fff; }
@@ -1681,6 +1723,33 @@ body > .adult-bar { order: 0; }
   opacity: 0.95;
 }
 .is-reordering, .is-reordering .symbol-grid { touch-action: none; cursor: grabbing; }
+/* Griglia fissa: durante lo spostamento la tessera "+" si nasconde (le caselle cambiano sotto il dito) */
+.is-reordering .symbol-grid.is-fixed-grid .add-cell { visibility: hidden; }
+/* Griglia con righe fisse, in modifica: casella vuota (vedi app.js), solo quando la griglia fissa è applicata */
+.grid-slot {
+  padding: 0;
+  border: 2px dashed #c9ced6;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+/* Ogni casella libera aggiunge una tessera lì: «+» ben visibile (la scritta «Aggiungi» solo sulla prima, la tessera «+») */
+.grid-slot { color: var(--text-muted); }
+.grid-slot::after { content: '+'; font-size: clamp(32px, calc(var(--cell-size, 110px) * 0.4), 72px); font-weight: 300; line-height: 1; }
+.grid-slot:hover { border-color: #9aa1ab; }
+/* Spazio vuoto bloccato (cella «empty»): il bambino vede solo un buco; in modifica tratteggiato con il lucchetto */
+.symbol-cell.is-empty-cell { visibility: hidden; }
+.mode-adult .symbol-cell.is-empty-cell {
+  visibility: visible;
+  background: repeating-linear-gradient(135deg, transparent 0 10px, rgba(150, 156, 166, 0.12) 10px 20px) !important;
+  border: 3px dashed #9aa1ab !important;
+  box-shadow: none !important;
+}
+.mode-adult .symbol-cell.is-empty-cell::before { display: none; }
+/* Con la disposizione automatica (o su uno schermo troppo stretto per la griglia fissa) lo spazio non serve */
+.symbol-grid:not(.is-fixed-grid) .symbol-cell.is-empty-cell { display: none; }
+.mode-adult.is-zoom-preview .symbol-cell.is-empty-cell { visibility: hidden; }
+.symbol-grid:not(.is-fixed-grid) .grid-slot { display: none; }
 
 /* ---------- Zoom delle tessere: pagina identica a quella del bambino ---------- */
 
@@ -2403,6 +2472,15 @@ body > .adult-bar { order: 0; }
   width: 10px; height: 10px; border-radius: 50%;
   background: #e8710a; box-shadow: 0 0 0 2px var(--adult-bg, #1d1d1f);
 }
+/* Copie automatiche ferme: pallino sulla categoria «Backup e ripristino» e sul titolo della sezione da sistemare */
+.settings-nav-btn.has-alert .nav-icon { position: relative; }
+.settings-nav-btn.has-alert .nav-icon::after,
+.settings-section.has-alert .section-toggle > span:last-child::after {
+  content: "";
+  width: 10px; height: 10px; border-radius: 50%; background: #e8710a;
+}
+.settings-nav-btn.has-alert .nav-icon::after { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px #fff; }
+.settings-section.has-alert .section-toggle > span:last-child::after { display: inline-block; vertical-align: middle; margin-left: 8px; }
 .settings-banner {
   grid-column: 1 / -1;
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
@@ -2416,6 +2494,14 @@ body > .adult-bar { order: 0; }
 @media (max-width: 720px) {
   .settings-banner { margin-bottom: 12px; }
 }
+/* Archivio del dispositivo che non risponde: avviso sotto la barra dell'adulto e in cima alle impostazioni */
+.storage-warning {
+  margin: 0; padding: 10px 16px;
+  background: #fde8e8; color: #5c0b0b;
+  border-bottom: 2px solid #e5a3a3;
+  font-size: 16px; line-height: 1.4;
+}
+.settings-banner.is-alert { background: #fde8e8; color: #5c0b0b; border-color: #e5a3a3; }
 /* Conservazione dei dati (Sicurezza): scelta fissa, mostrata come etichetta e non come interruttore */
 .setting-status.keep-data-on {
   align-self: flex-start; padding: 6px 12px; border-radius: 999px;
@@ -2433,3 +2519,28 @@ body > .adult-bar { order: 0; }
   text-transform: uppercase;
   white-space: nowrap;
 }
+
+/* Riga di navigazione (freccia, percorso, «…»): lo stesso spazio bianco sopra (sotto la frase) e sotto (sopra le
+   tessere), scelto in Aspetto › «Spazio intorno al percorso». Sotto, la griglia ha già il suo margine (circa
+   --gap + 6 px): il margine della riga lo compensa, anche in negativo. */
+:root { --nav-space: 18px; }
+[data-nav-space="tight"] { --nav-space: 10px; }
+[data-nav-space="wide"] { --nav-space: 26px; }
+.page-nav { padding-top: var(--nav-space); padding-bottom: 0; margin-bottom: calc(var(--nav-space) - var(--gap) - 6px); min-height: 0; }
+/* Grandezza normale: i pulsanti da 64 px (es. «…») contano come 48, l'altezza di freccia e percorso; i pulsanti
+   rapidi no: quando ci sono, la riga è alta come loro e lo spazio si misura da loro */
+.page-nav > :not(.quick-bar) { margin-top: -8px; margin-bottom: -8px; }
+/* Grandezza «Grande»: freccia e HOME alti 64 px */
+[data-nav-size="l"] .page-nav > :not(.quick-bar) { margin-top: 0; margin-bottom: 0; }
+[data-nav-size="l"] .nav-up { min-height: 64px; min-width: 64px; }
+[data-nav-size="l"] .crumbs { padding-top: 0; padding-bottom: 0; }
+[data-nav-size="l"] .crumbs button { min-height: 64px; min-width: 64px; justify-content: center; }
+/* Casetta del percorso leggermente più marcata */
+.crumb-home svg { stroke-width: 2.4; }
+
+/* Finestra della tessera: pulsanti piccoli in alto e «Altre opzioni» che si apre e si chiude */
+.editor-quick-row .dlg-btn { min-height: 44px; padding: 0 14px; font-size: 15px; }
+.editor-more { align-items: stretch; padding-bottom: 16px; }
+.editor-more.is-collapsed { padding-bottom: 0; }
+.editor-delete-row { margin-top: 4px; }
+.editor-look + .editor-options { margin-top: -6px; }

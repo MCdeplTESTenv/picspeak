@@ -71,6 +71,7 @@
     settingsBody: document.getElementById('settings-body'),
     settingsBack: document.getElementById('btn-settings-back'),
     settingsProfile: document.getElementById('settings-profile'),
+    storageWarning: document.getElementById('storage-warning'),
   };
 
   let inactivityTimer = null;
@@ -319,7 +320,13 @@
           btn.addEventListener('click', () => close(item.id));
           listNode.append(btn);
         });
-        return listNode;
+        // Versione pubblica di PicSpeak (js/version.js), in fondo al menu
+        const wrap = document.createElement('div');
+        const versionNode = document.createElement('p');
+        versionNode.className = 'menu-version';
+        versionNode.textContent = appVersionLabel();
+        wrap.append(listNode, versionNode);
+        return wrap;
       },
     });
     if (choice === 'settings') requestAdultAccess();
@@ -347,6 +354,45 @@
   // Guida all'uso: pagina statica dello stesso sito (funziona anche offline)
   function openGuide() {
     window.location.assign('guida.html');
+  }
+
+  // Sezione della guida che spiega una sezione delle impostazioni (titolo della sezione → àncora in guida.html).
+  // Il testo sotto la voce resta di una frase: i dettagli si leggono qui, senza uscire dalle impostazioni.
+  const GUIDE_TOPICS = {
+    secTplTitle: 'schede-pronte', secMyTplTitle: 'modelli', secObfTitle: 'altre-app', secLayoutTitle: 'posizioni',
+    secLegendTitle: 'colori', secPrintTitle: 'stampa', secProfilesTitle: 'profili', secInstallTitle: 'installare',
+    secKeepOpenTitle: 'accesso-guidato', secVoiceTitle: 'voce', secSecurityTitle: 'pin', secPrivateTitle: 'pin-privacy',
+    secKeepDataTitle: 'conservazione', secSuggestTitle: 'previsione', secHabitsTitle: 'previsione',
+    habitsFileTitle: 'previsione', ctxTitle: 'contesti', ctxBuiltinTitle: 'contesti-pronti', secColorsTitle: 'aspetto',
+    secQuickTitle: 'pulsanti-rapidi', secTouchTitle: 'tocco', secSentenceOptTitle: 'frase', secBackupLocalTitle: 'backup',
+    secFolderTitle: 'backup-cartella', secBackupOnlineTitle: 'backup-online', secBackupRestoreTitle: 'ripristino',
+    secSourcesOnlineTitle: 'simboli',
+  };
+
+  // La guida si apre in una finestra sopra le impostazioni: chiudendola si torna dove si era
+  function openGuideTopic(anchor) {
+    el.dialog.classList.add('is-wide');
+    runPanelDialog({
+      title: t('secGuideTitle'),
+      className: 'guide-dialog',
+      build: () => {
+        const frame = document.createElement('iframe');
+        frame.className = 'guide-frame';
+        frame.title = t('secGuideTitle');
+        frame.src = `guida.html#${encodeURIComponent(anchor)}`;
+        return frame;
+      },
+    }).then(() => el.dialog.classList.remove('is-wide'));
+  }
+
+  function guideLink(anchor) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'guide-link';
+    link.textContent = `${t('guideLink')} ›`;
+    link.setAttribute('aria-label', t('guideLinkLabel'));
+    link.addEventListener('click', () => openGuideTopic(anchor));
+    return link;
   }
 
   // ---------- Flussi del PIN ----------
@@ -443,6 +489,11 @@
     // Se PicSpeak è aperto dentro un'altra pagina (iframe), le impostazioni restano chiuse:
     // evita che un sito esterno induca a digitare il PIN dentro una cornice ingannevole
     if (window.top !== window.self) return;
+    // Archivio guasto prima di aver letto il PIN: non si sa se c'è, quindi non si entra senza
+    if (!(await storage.isKnown('security')) || !(await storage.isKnown('adultLock'))) {
+      await showStorageProblem();
+      return;
+    }
     const lock = await security.getLock();
     // Solo pressione lunga: la pressione è già stata fatta per aprire il menu
     if (lock.mode === 'hold') {
@@ -489,8 +540,10 @@
   const resetChannel = 'BroadcastChannel' in window ? new BroadcastChannel(`${storage.name}-reset`) : null;
 
   function refreshPrivate() {
-    return security.getPrivateLock().then((lock) => {
-      privateMode = lock.mode;
+    return security.getPrivateLock().then(async (lock) => {
+      // Archivio guasto prima di aver letto il PIN privacy: per sicurezza vale come se ci fosse
+      const unknown = !(await storage.isKnown('predictionSecurity')) || !(await storage.isKnown('predictionLock'));
+      privateMode = unknown ? 'pin' : lock.mode;
       document.dispatchEvent(new CustomEvent('picspeak:private-change'));
     }).catch(() => {});
   }
@@ -503,6 +556,11 @@
   // true se si può entrare: nessun PIN privacy, già inserito, oppure inserito adesso
   async function requestPrivateAccess() {
     if (privateUnlocked) return true;
+    // Archivio guasto prima di aver letto il PIN privacy: non si apre senza
+    if (!(await storage.isKnown('predictionSecurity')) || !(await storage.isKnown('predictionLock'))) {
+      await showStorageProblem();
+      return false;
+    }
     const lock = await security.getPrivateLock();
     if (lock.mode !== 'pin') return true;
     if (!security.supported) {
@@ -606,7 +664,13 @@
           btn.addEventListener('click', () => close(id));
           listNode.append(btn);
         });
-        return listNode;
+        // Versione pubblica di PicSpeak (js/version.js), in fondo al menu
+        const wrap = document.createElement('div');
+        const versionNode = document.createElement('p');
+        versionNode.className = 'menu-version';
+        versionNode.textContent = appVersionLabel();
+        wrap.append(listNode, versionNode);
+        return wrap;
       },
     });
     // Chiusa senza scegliere: si entra (nessuna protezione) e la domanda torna la prossima volta
@@ -645,6 +709,7 @@
     storage.keepData();
     setTimeout(updateZoomLabel, 0);
     el.adultBar.hidden = false;
+    showStorageWarning();
     el.lock.hidden = true;
     resetInactivity();
     app.layoutGrid();
@@ -668,6 +733,7 @@
     if (PRIVATE_CATEGORIES.has(currentCategory)) currentCategory = 'general';
     app.setMode('child');
     el.adultBar.hidden = true;
+    el.storageWarning.hidden = true;
     el.lock.hidden = false;
     app.layoutGrid();
     // Il backup online invia subito le modifiche fatte dall'adulto
@@ -695,9 +761,12 @@
     const start = (event) => {
       if (event.type === 'pointerdown' && event.button !== 0) return;
       cancel();
-      // Durata 0: niente pressione lunga, il menu si apre al tocco (al rilascio, vedi «click») o con Invio
+      // Durata 0: niente pressione lunga, il menu si apre subito al tocco (non al rilascio: su Android una pressione
+      // un po' lunga annullerebbe il tocco e il menu non si aprirebbe) o con Invio
       if (holdMs <= 0) {
-        if (event.type === 'keydown') openMainMenu();
+        // Il dito che si alza sopra il menu appena aperto non sceglie una voce: il «click» va all'elemento comune
+        // tra pressione e rilascio (Chrome, Firefox) o ai tre puntini (Safari), mai alla voce
+        openMainMenu();
         return;
       }
       el.lock.classList.add('is-holding');
@@ -724,6 +793,7 @@
     el.lock.addEventListener('keyup', (event) => {
       if (event.key === 'Enter' || event.key === ' ') cancel();
     });
+    // Click senza pressione del dito (lettori di schermo, comandi vocali): con durata 0 apre il menu
     el.lock.addEventListener('click', () => { if (holdMs <= 0) openMainMenu(); });
     el.lock.addEventListener('contextmenu', (event) => event.preventDefault());
   }
@@ -779,6 +849,7 @@
       help.textContent = t(helpKey);
       wrap.append(help);
     }
+    if (GUIDE_TOPICS[titleKey]) wrap.append(guideLink(GUIDE_TOPICS[titleKey]));
     currentPanel.append(wrap);
     return wrap;
   }
@@ -988,6 +1059,8 @@
       text.append(' ', value);
       row.append(text, range);
       wrap.append(row);
+      // Molte voci (spesso quelle «naturali», «migliorate» o solo con internet) ignorano il tono: lo si dice qui
+      if (key === 'pitch') wrap.append(list(t('pitchNote')));
     });
 
     wrap.append(button(t('voiceTest'), () => speech.speak(t('voiceSample'), i18n.speechLocale), true));
@@ -1393,6 +1466,26 @@
     wrap.append(await buildCreditsList());
   }
 
+  // Versione pubblica di PicSpeak, scelta dallo Sviluppatore (js/version.js); mai il numero tecnico della cache
+  function appVersionLabel() {
+    const version = window.PicSpeak.version;
+    return version ? version.label : 'PicSpeak';
+  }
+
+  // Novità delle versioni: una pagina per lingua, quella della lingua del tool (come la privacy), dal sito stesso
+  // e quindi anche senza internet
+  const NEWS_PAGES = { it: 'novita.html', en: 'novita-en.html' };
+
+  // Accanto ai crediti: la versione in uso e le novità di ogni versione
+  function renderVersionSection() {
+    const wrap = section('secVersionTitle', 'secVersionHelp');
+    const label = document.createElement('p');
+    label.className = 'settings-version';
+    label.textContent = appVersionLabel();
+    const page = NEWS_PAGES[i18n.language] || NEWS_PAGES.it;
+    wrap.append(label, button(t('versionNews'), () => window.location.assign(page)));
+  }
+
   function renderGuideSection() {
     const wrap = section('secGuideTitle', 'secGuideHelp');
     wrap.append(button(t('guideOpen'), openGuide), button(t('menuTutorial'), openTutorial));
@@ -1466,6 +1559,10 @@
         values: [['rounded', 'valRoundedCorners'], ['square', 'valSquare']] },
       { key: 'cellOpacity', labelKey: 'optCellOpacity', helpKey: 'optCellOpacityHelp',
         values: [['solid', 'valSolid'], ['translucent', 'valTranslucent']] },
+    ] },
+    // Evidenziazione al tocco: si salva con l'aspetto (nessun cambio di formato), ma è una riga della sezione
+    // Tocco › Scelta della tessera (inline: niente sezione propria, la aggiunge communication.js)
+    { titleKey: 'secTouchTitle', category: 'communication', inline: true, options: [
       { key: 'touchFeedback', labelKey: 'optTouchFeedback', helpKey: 'optTouchFeedbackHelp',
         values: [['on', 'valOn'], ['strong', 'valStrong'], ['off', 'valOff']] },
     ] },
@@ -1478,6 +1575,11 @@
         values: [['right', 'valRight'], ['left', 'valLeft']] },
       { key: 'pageTitle', labelKey: 'optPageTitle', helpKey: 'optPageTitleHelp',
         values: [['shown', 'valShown'], ['hidden', 'valHidden']] },
+      // Barra del percorso: spazio bianco uguale sopra e sotto, e grandezza di freccia e HOME
+      { key: 'navSpace', labelKey: 'optNavSpace', helpKey: 'optNavSpaceHelp',
+        values: [['normal', 'valNormal'], ['tight', 'valTight'], ['wide', 'valWide']] },
+      { key: 'navSize', labelKey: 'optNavSize', helpKey: 'optNavSizeHelp',
+        values: [['normal', 'valNormal'], ['l', 'valLarge']] },
     ] },
     // Gesti: si salvano con l'aspetto (stessa chiave «appearance», nessun cambio di formato),
     // ma si mostrano in Impostazioni → Tocco → Gesti (category: 'communication').
@@ -1493,7 +1595,9 @@
 
   function applyAppearance() {
     APPEARANCE_OPTIONS.forEach((opt) => {
-      const value = appearance[opt.key] || opt.values[0][0];
+      // Solo valori ammessi (un backup può contenere altro): altrimenti la scelta normale
+      const ok = opt.values.some(([v]) => v === appearance[opt.key]);
+      const value = ok ? appearance[opt.key] : opt.values[0][0];
       document.documentElement.dataset[opt.key] = value;
     });
     applyImageZoom();
@@ -1531,7 +1635,7 @@
   }
 
   // Scelte che gli stili pronti non cambiano (dipendono dalla persona, non dallo stile)
-  const KEPT_BY_PRESETS = ['sentenceSize'];
+  const KEPT_BY_PRESETS = ['sentenceSize', 'navSpace', 'navSize'];
 
   // Uno stile è "attivo" se tutte le scelte coincidono con le sue
   function presetMatches(preset) {
@@ -1773,24 +1877,27 @@
   function renderAppearanceGroup(group) {
     const wrap = section(group.titleKey, group.helpKey);
     if (group.titleKey === 'grpCells') wrap.append(tileZoomRow());
-    group.options.forEach((opt) => {
-      const current = appearance[opt.key] || opt.values[0][0];
-      wrap.append(settingRow(opt.labelKey, opt.helpKey, segmented(opt.values, current, async (value) => {
-        // iPad/iPhone chiedono il permesso per i sensori di movimento: va chiesto subito, dentro il tocco
-        if (opt.key === 'shakeHome' && value === 'on' && window.DeviceMotionEvent
-          && typeof DeviceMotionEvent.requestPermission === 'function') {
-          try {
-            if ((await DeviceMotionEvent.requestPermission()) !== 'granted') return;
-          } catch (error) {
-            return;
-          }
+    group.options.forEach((opt) => wrap.append(appearanceRow(opt)));
+  }
+
+  // Riga di un'opzione dell'aspetto (anche fuori dalle sue sezioni, per esempio in Tocco)
+  function appearanceRow(opt) {
+    const current = appearance[opt.key] || opt.values[0][0];
+    return settingRow(opt.labelKey, opt.helpKey, segmented(opt.values, current, async (value) => {
+      // iPad/iPhone chiedono il permesso per i sensori di movimento: va chiesto subito, dentro il tocco
+      if (opt.key === 'shakeHome' && value === 'on' && window.DeviceMotionEvent
+        && typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          if ((await DeviceMotionEvent.requestPermission()) !== 'granted') return;
+        } catch (error) {
+          return;
         }
-        appearance = { ...appearance, [opt.key]: value };
-        applyAppearance();
-        await storage.set('appearance', appearance);
-        renderSettings();
-      })));
-    });
+      }
+      appearance = { ...appearance, [opt.key]: value };
+      applyAppearance();
+      await storage.set('appearance', appearance);
+      renderSettings();
+    }));
   }
 
   // Colore di sfondo della pagina: colori pronti + colore a piacere
@@ -1847,7 +1954,7 @@
   // Categorie delle impostazioni: icona, titolo, sezioni contenute
   const CATEGORIES = [
     { id: 'general', icon: '<path d="M19.4 10.1 L21.9 10.3 L21.9 13.7 L19.4 13.9 L18.5 15.9 L20.2 17.8 L17.8 20.2 L15.9 18.5 L13.9 19.4 L13.7 21.9 L10.3 21.9 L10.1 19.4 L8.1 18.5 L6.2 20.2 L3.8 17.8 L5.5 15.9 L4.6 13.9 L2.1 13.7 L2.1 10.3 L4.6 10.1 L5.5 8.1 L3.8 6.2 L6.2 3.8 L8.1 5.5 L10.1 4.6 L10.3 2.1 L13.7 2.1 L13.9 4.6 L15.9 5.5 L17.8 3.8 L20.2 6.2 L18.5 8.1Z"/><circle cx="12" cy="12" r="3"/>', titleKey: 'catGeneral', introKey: 'catGeneralIntro',
-      render: [renderLanguageSection, renderOnlineSection, renderInstallSection, renderGuideSection, renderCreditsSection] },
+      render: [renderLanguageSection, renderOnlineSection, renderInstallSection, renderGuideSection, renderCreditsSection, renderVersionSection] },
     { id: 'appearance', icon: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>', titleKey: 'catAppearance', introKey: 'catAppearanceIntro',
       render: [renderPresetSection, renderColorModeSection, renderBackgroundSection, renderAppearanceGroups] },
     { id: 'sources', icon: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><circle cx="9" cy="9.5" r="1.8"/><path d="m20.5 15-4.5-4.5-9 9"/>', titleKey: 'catSources', introKey: 'catSourcesIntro',
@@ -1874,6 +1981,72 @@
 
   // Avvisi da mostrare in cima alle impostazioni: funzioni (id della categoria) → elemento oppure null
   const banners = [];
+
+  // Archivio del dispositivo che non risponde (js/storage.js): lo si dice all'adulto, mai al bambino
+  function showStorageWarning() {
+    const show = app.mode === 'adult' && storage.saveProblem();
+    if (el.storageWarning.hidden === !show) return;
+    el.storageWarning.hidden = !show;
+    app.layoutGrid();
+  }
+
+  // Finestra con lo stesso avviso, per le azioni che con l'archivio guasto non si fanno
+  async function showStorageProblem() {
+    await runDialog({ title: t('storageProblemTitle'), help: t('storageProblemText'), primary: t('close') });
+  }
+
+  banners.push(() => {
+    if (!storage.saveProblem()) return null;
+    const box = document.createElement('div');
+    box.className = 'settings-banner is-alert';
+    box.setAttribute('role', 'alert');
+    const words = document.createElement('p');
+    words.className = 'settings-banner-text';
+    const strong = document.createElement('strong');
+    strong.textContent = t('storageProblemTitle');
+    words.append(strong, document.createTextNode(` ${t('storageProblemText')}`));
+    box.append(words);
+    return box;
+  });
+
+  /*
+   * Ricarica automatica chiesta dall'archivio (archivio di nuovo disponibile ma memoria non affidabile, oppure Safari
+   * che riapre l'archivio solo ricaricando): mai davanti all'adulto né mentre il bambino tocca lo schermo, al massimo
+   * una volta ogni 10 minuti (niente ricariche a catena).
+   */
+  const AUTO_RELOAD_KEY = `${storage.name}-autoreload`;
+  const AUTO_RELOAD_GAP_MS = 10 * 60 * 1000;
+  const CHILD_IDLE_MS = 20000;
+  let lastTouchAt = Date.now();
+  let reloadWanted = false;
+  document.addEventListener('pointerdown', () => { lastTouchAt = Date.now(); }, true);
+
+  function reloadWhenIdle() {
+    if (!reloadWanted || !storage.saveProblem()) { reloadWanted = false; return; }
+    const idle = app.mode !== 'adult' && Date.now() - lastTouchAt > CHILD_IDLE_MS && !document.querySelector('dialog[open]');
+    if (!idle) { setTimeout(reloadWhenIdle, 5000); return; }
+    try {
+      const last = Number(sessionStorage.getItem(AUTO_RELOAD_KEY));
+      if (last && Date.now() - last >= 0 && Date.now() - last < AUTO_RELOAD_GAP_MS) { reloadWanted = false; return; }
+      sessionStorage.setItem(AUTO_RELOAD_KEY, String(Date.now()));
+    } catch (error) {
+      reloadWanted = false; // senza sessionStorage non si può evitare una ricarica a catena: meglio non ricaricare
+      return;
+    }
+    location.reload();
+  }
+
+  storage.onReloadSuggested(() => {
+    if (reloadWanted) return;
+    reloadWanted = true;
+    reloadWhenIdle();
+  });
+
+  storage.onSaveProblem(() => {
+    showStorageWarning();
+    refreshPrivate();
+    if (app.mode === 'adult' && !el.settings.hidden) renderSettings();
+  });
 
   function renderSettings() {
     showSettingsProfile();
@@ -1902,6 +2075,12 @@
       chevron.setAttribute('aria-hidden', 'true');
       chevron.textContent = '›';
       btn.append(icon, label, chevron);
+      // Pallino: in questa categoria c'è qualcosa che chiede l'adulto (es. backup fermo); il testo per chi non vede
+      const alertText = typeof cat.alert === 'function' ? cat.alert() : '';
+      if (alertText) {
+        btn.classList.add('has-alert');
+        btn.setAttribute('aria-description', alertText);
+      }
       btn.addEventListener('click', async () => {
         // Previsione e Backup: PIN privacy, se scelto (alla prima apertura della previsione, la domanda)
         if (!(await canOpenCategory(cat.id))) return;
@@ -2138,13 +2317,19 @@
     render: () => { if (!el.settings.hidden) renderSettings(); },
     // Sezione di opzioni dell'aspetto che appartiene a un'altra pagina (per ora: «Gesti» in Tocco)
     renderAppearanceGroup(titleKey) {
-      const group = APPEARANCE_GROUPS.find((g) => g.titleKey === titleKey);
+      const group = APPEARANCE_GROUPS.find((g) => g.titleKey === titleKey && !g.inline);
       if (group) renderAppearanceGroup(group);
+    },
+    // Riga di un'opzione dell'aspetto mostrata in un'altra sezione (per ora: evidenziazione al tocco in Tocco)
+    appearanceRow(key) {
+      const opt = APPEARANCE_OPTIONS.find((o) => o.key === key);
+      return opt ? appearanceRow(opt) : document.createTextNode('');
     },
     closeSettings,
     openSettings,
     reopenAfterReload,
     addBanner: (make) => { banners.push(make); },
+    showStorageProblem,
     // Nuova categoria nel menu delle impostazioni, dopo quella indicata
     // Sezione in più in una categoria esistente (es. «Frase» in Voce e frase, da communication.js)
     addSection(categoryId, render) {

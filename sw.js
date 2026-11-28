@@ -3,7 +3,7 @@
  * Strategia "prima la rete": online si riceve sempre l'ultima versione,
  * offline si usa la copia salvata. Cambiare CACHE_VERSION quando si aggiungono file.
  */
-const CACHE_VERSION = 'picspeak-v105';
+const CACHE_VERSION = 'picspeak-v131';
 // I pacchetti di simboli scaricati dall'adulto (Mulberry, OpenMoji) e gli indici delle fonti online (Twemoji)
 // stanno in cache separate ("picspeak-pack-…"), mai cancellate dagli aggiornamenti
 
@@ -17,6 +17,9 @@ const APP_FILES = [
   // Pagine sulla privacy del backup online, in italiano e in inglese (aperte dalla voce «Privacy» di «Backup online»)
   'privacy.html',
   'privacy-en.html',
+  // Novità delle versioni, in italiano e in inglese (Impostazioni › Generale › Versione)
+  'novita.html',
+  'novita-en.html',
   'css/guida.css',
   'js/guida.js',
   // Immagini della guida (schermate con dati di prova)
@@ -53,6 +56,7 @@ const APP_FILES = [
   'guida/telefono.webp',
   'guida/tre-puntini.webp',
   'guida/usa-scheda.webp',
+  'js/version.js',
   'js/i18n.js',
   'js/storage.js',
   'js/security.js',
@@ -81,6 +85,7 @@ const APP_FILES = [
   'js/communication.js',
   'js/backup.js',
   'js/cloud.js',
+  'js/folder-backup.js',
   'js/settings-backup.js',
   'js/profiles.js',
   'js/print.js',

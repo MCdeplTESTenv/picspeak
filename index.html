@@ -42,6 +42,10 @@
     </button>
   </div>
 
+  <!-- Avviso per l'adulto (solo in modalità adulto): l'archivio del dispositivo non risponde e le modifiche non
+       restano salvate -->
+  <p class="storage-warning" id="storage-warning" role="alert" hidden><strong data-i18n="storageProblemTitle"></strong> <span data-i18n="storageProblemText"></span></p>
+
   <!-- Striscia frase: i simboli scelti formano la frase -->
   <header class="sentence-bar">
     <ol class="sentence-strip" id="sentence-strip" aria-live="polite"></ol>
@@ -129,6 +133,7 @@
   <noscript>PicSpeak ha bisogno di JavaScript attivo per funzionare.</noscript>
 
   <!-- Script classici (nessun build, funziona anche aprendo il file con doppio clic) -->
+  <script src="js/version.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/security.js"></script>
@@ -152,6 +157,7 @@
   <script src="js/communication.js"></script>
   <script src="js/backup.js"></script>
   <script src="js/cloud.js"></script>
+  <script src="js/folder-backup.js"></script>
   <script src="js/settings-backup.js"></script>
   <script src="js/profiles.js"></script>
   <script src="js/print.js"></script>
