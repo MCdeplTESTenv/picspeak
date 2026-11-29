@@ -2,7 +2,7 @@
  * Impostazioni: «Backup e ripristino», in quattro sezioni.
  * - Backup locale: nome del profilo, «Salva un backup adesso» (file .picspeak, password facoltativa), data dell'ultimo
  *   backup salvato da questo dispositivo. La logica del file è in backup.js.
- * - Backup automatico in una cartella (logica in folder-backup.js): scelta della cartella, stato, «Salva adesso»,
+ * - Backup in una cartella (logica in folder-backup.js): scelta della cartella, stato, «Salva adesso»,
  *   «Consenti di nuovo» se il browser ha dimenticato il permesso, «Smetti». Dove il browser non lo permette, una nota.
  * - Backup online su Dropbox (logica in cloud.js): «Collega Dropbox» (si incolla il codice mostrato da Dropbox), stato
  *   dell'ultima copia, aggiornamento manuale o automatico, «Aggiorna adesso», «Salva una copia» (con nome),
@@ -78,6 +78,115 @@
     notice = null;
   }
 
+  /*
+   * Pulsante di un salvataggio fatto a mano (backup su file, «Salva adesso» della cartella, copie su Dropbox), con
+   * l'esito scritto subito sotto: verde se è andato, rosso con il motivo se no. Così l'adulto vede che è fatto e non
+   * lo ripete. Mentre lavora il pulsante è grigio («Salvataggio…»), anche se nel frattempo la pagina si ridisegna.
+   * work() restituisce { text, error } oppure null (annullato dall'adulto: nessuna scritta).
+   * L'esito resta finché la pagina non si riapre (solo in memoria, per il profilo in uso).
+   */
+  const results = {};
+  const working = new Set();
+
+  function manualButton(key, label, primary, work) {
+    const box = el('div', 'manual-action');
+    const busy = working.has(key);
+    const btn = ui.button(busy ? t('manualWorking') : label, async () => {
+      if (working.has(key)) return;
+      working.add(key);
+      delete results[key];
+      btn.disabled = true;
+      btn.textContent = t('manualWorking');
+      if (line) line.remove();
+      let outcome = null;
+      try {
+        outcome = await work();
+      } catch (error) {
+        outcome = { text: t('manualFailed'), error: true };
+      } finally {
+        working.delete(key);
+      }
+      if (outcome) results[key] = { text: outcome.text, error: Boolean(outcome.error), profile: currentProfile() };
+      ui.render();
+    }, primary);
+    btn.disabled = busy;
+    box.append(btn);
+    const done = results[key];
+    let line = null;
+    if (!busy && done && done.profile === currentProfile()) {
+      line = el('p', `manual-result${done.error ? ' is-error' : ' is-ok'}`, done.error ? done.text : `✓ ${done.text}`);
+      line.setAttribute('role', 'status');
+      box.append(line);
+    }
+    return box;
+  }
+
+  function currentProfile() {
+    return (data.profile && data.profile.id) || '';
+  }
+
+  function failed(text) {
+    return { text: format('manualFailedWhy', { why: text }), error: true };
+  }
+
+  /*
+   * Copie automatiche da ricollegare dopo un ripristino (chiave del profilo backupHint, scritta da backup.restore):
+   * nelle sezioni della cartella e di Dropbox compare una riga evidenziata con «Non serve più». Mai nella schermata
+   * del bambino. Appena la cartella o Dropbox sono di nuovo attivi per il profilo la riga sparisce da sola (e
+   * l'aggiornamento automatico di Dropbox, se c'era, si riaccende).
+   */
+  let hint = null;
+
+  async function saveHint(next) {
+    hint = backup.cleanTargets(next);
+    if (hint) await storage.set(backup.HINT_KEY, hint); else await storage.remove(backup.HINT_KEY);
+  }
+
+  function folderHintDue() {
+    return Boolean(hint && hint.folder && folderBackup && folderBackup.isSupported() && !folderBackup.info());
+  }
+
+  function cloudHintDue() {
+    return Boolean(hint && hint.dropbox && cloud && cloud.isConfigured() && !(cloud.isConnected() && cloud.isEnabledHere()));
+  }
+
+  // Legge il promemoria e toglie ciò che è già di nuovo attivo. true se è cambiato
+  async function loadHint() {
+    let next = null;
+    try { next = backup.cleanTargets(await storage.get(backup.HINT_KEY)); } catch (error) { next = null; }
+    hint = next;
+    if (!next) return false;
+    let changed = false;
+    if (next.folder && folderBackup && folderBackup.info()) {
+      // Cartella scelta di nuovo: torna la scelta del backup (le copie di prima del 29/11/2026 erano sempre automatiche)
+      if (next.folder.auto === false && folderBackup.isAuto()) await folderBackup.setAuto(false).catch(() => {});
+      delete next.folder;
+      changed = true;
+    }
+    if (next.dropbox && cloud && cloud.isConfigured() && cloud.isConnected() && cloud.isEnabledHere()) {
+      if (next.dropbox.auto && !cloud.isAuto()) await cloud.setAuto(true).catch(() => {});
+      delete next.dropbox;
+      changed = true;
+    }
+    if (changed) await saveHint(next).catch(() => {});
+    return changed;
+  }
+
+  async function dropHint(which) {
+    const next = { ...(hint || {}) };
+    delete next[which];
+    await saveHint(next).catch(() => {});
+    await refreshReminder();
+    ui.render();
+  }
+
+  function hintBox(text, which) {
+    const box = el('div', 'backup-hint');
+    box.setAttribute('role', 'status');
+    box.append(el('p', 'backup-hint-text', text), ui.button(t('hintDrop'), () => dropHint(which), false));
+    return box;
+  }
+
   // Riga con un pulsante disattivato e l'etichetta «Prossimamente»
   function comingRow(labelKey, helpKey, buttonKey) {
     const control = el('div', 'choice-group');
@@ -117,11 +226,12 @@
    * Chiede nome e password facoltativa, poi crea e salva il file. Restituisce true se il backup è stato salvato.
    * Usata anche prima di «Ripristina tutto» e di «Cancella tutto».
    */
-  async function saveBackup(where = 'local') {
+  // inline: dal pulsante della sezione, l'esito si scrive sotto il pulsante (manualButton) e non in cima alla sezione
+  async function saveBackup(where = 'local', inline = false) {
     // Archivio guasto: in memoria potrebbero esserci solo le schede di prova, mai un backup fatto con quelle
-    if (storage.saveProblem()) { await ui.showStorageProblem(); return false; }
+    if (storage.saveProblem()) { await ui.showStorageProblem(); return inline ? null : false; }
     // Il backup contiene le abitudini del bambino: con il PIN privacy serve anche qui (es. dal promemoria)
-    if (ui.requestPrivateAccess && !(await ui.requestPrivateAccess())) return false;
+    if (ui.requestPrivateAccess && !(await ui.requestPrivateAccess())) return inline ? null : false;
     const values = await ui.runDialog({
       title: t('backupSaveTitle'),
       help: t('backupSaveHelp'),
@@ -141,17 +251,20 @@
         return v;
       },
     });
-    if (!values) return false;
-    showBusy(t('backupSaving'), where);
+    if (!values) return inline ? null : false;
+    if (!inline) showBusy(t('backupSaving'), where);
     try {
       const file = await backup.create({ name: values.name, password: values.pass, fallbackName: t('backupFileWord') });
       backup.save(file.blob, file.name);
       await refreshReminder();
+      // Il tool non sa dove il browser mette il file: si dice «preparato», non «salvato nella cartella»
+      if (inline) return { text: format('manualFileDone', { time: timeText(new Date()), file: file.name }) };
       showNotice(format('backupSaved', { file: file.name }), false, where);
       return true;
     } catch (error) {
       const code = error instanceof backup.BackupError ? error.message : '';
       const key = { unsupported: 'backupOpenError_unsupported', verify: 'backupVerifyFailed' }[code] || 'backupSaveFailed';
+      if (inline) return { text: t(key), error: true };
       showNotice(t(key), true, where);
       return false;
     }
@@ -168,7 +281,7 @@
       ui.button(t('backupProfileBtn'), changeProfileName, false),
     );
     wrap.append(ui.settingRow('backupProfile', 'backupProfileHelp', nameControl));
-    wrap.append(ui.settingRow('backupNow', 'backupNowHelp', ui.button(t('backupNowBtn'), saveBackup, true)));
+    wrap.append(ui.settingRow('backupNow', 'backupNowHelp', manualButton('local', t('backupNowBtn'), true, () => saveBackup('local', true))));
 
     // Data dell'ultimo backup salvato da questo dispositivo (si legge dall'archivio, poi si scrive)
     const last = el('p', 'settings-help backup-last');
@@ -180,7 +293,7 @@
     }).catch(() => { last.textContent = t('backupLastNone'); });
   }
 
-  // ---------- Backup automatico in una cartella ----------
+  // ---------- Backup in una cartella (automatico o manuale) ----------
 
   async function chooseFolder() {
     // Il file contiene le abitudini del bambino: con il PIN privacy serve anche qui
@@ -213,11 +326,14 @@
     }
   }
 
-  async function folderAction(fn) {
-    const ok = await fn().catch(() => false);
-    if (!ok) showNotice(t(folderBackup.info() && folderBackup.info().status === 'permission' ? 'folderNeedPermission' : 'folderErr'), true, 'folder');
-    else ui.render();
+  // «Salva adesso» della cartella: l'esito va sotto il pulsante
+  // Anche «Consenti» (ridà il permesso e salva): stesso esito, nello stesso posto
+  async function saveFolderNow(run = () => folderBackup.writeNow(true)) {
+    const ok = await run().catch(() => false);
     refreshReminder();
+    if (ok) return { text: format('manualSavedAt', { time: timeText(new Date()) }) };
+    const info = folderBackup.info();
+    return failed(t(info && info.status === 'permission' ? 'manualWhyPermission' : 'manualWhyFolder'));
   }
 
   async function stopFolder() {
@@ -232,7 +348,9 @@
     if (info.status === 'permission') return t('folderNeedPermission');
     if (info.status === 'error') return t('folderErr');
     if (!info.lastAt) return format('folderChosen', { folder: info.folder || '—' });
-    return `${format('folderLast', { folder: info.folder || '—', date: dateText(info.lastAt), time: timeText(info.lastAt), file: info.file })} ${t(info.locked ? 'folderLocked' : 'folderOpen')}`;
+    const last = `${format('folderLast', { folder: info.folder || '—', date: dateText(info.lastAt), time: timeText(info.lastAt), file: info.file })} ${t(info.locked ? 'folderLocked' : 'folderOpen')}`;
+    // In Manuale le modifiche aspettano «Salva adesso»: lo si dice, come per Dropbox
+    return !info.auto && info.pending ? `${last} ${t('folderPending')}` : last;
   }
 
   function renderFolderSection() {
@@ -245,18 +363,39 @@
     }
     const info = folderBackup.info();
     if (!info) {
+      if (folderHintDue()) {
+        const name = hint.folder.name;
+        const text = name ? format('hintFolder', { folder: name }) : t('hintFolderNoName');
+        const extra = [hint.folder.locked ? t('hintFolderLocked') : '', hint.folder.auto === false ? t('hintFolderManual') : ''].filter(Boolean);
+        wrap.append(hintBox([text, ...extra].join(' '), 'folder'));
+      }
       wrap.append(ui.settingRow('folderChoose', 'folderChooseHelp', ui.button(t('folderChooseBtn'), chooseFolder, true)));
       wrap.append(ui.settingRow('folderCloud', 'folderCloudHelp', el('span')));
       wrap.append(ui.settingRow('folderKeep', 'folderAllowHelp', el('span')));
       return;
     }
+    // Cartella di nuovo attiva ma promemoria ancora lì (per esempio scelta senza cambio di stato): si toglie
+    if (hint && hint.folder) refreshReminder();
     const status = el('p', `settings-help backup-last${info.status === 'ok' ? '' : ' is-error'}`, folderStatusText(info));
     status.setAttribute('role', 'status');
     wrap.append(status);
+    // Aggiornamento automatico (la partenza) o manuale, come per Dropbox: vale per questo profilo su questo dispositivo
+    const auto = info.auto;
+    const mode = ui.settingRow('cloudAuto', 'folderAutoHelp', ui.segmented(
+      [['manual', 'valCloudManual'], ['auto', 'valCloudAuto']], auto ? 'auto' : 'manual',
+      async (value) => {
+        if ((value === 'auto') === auto) return;
+        await folderBackup.setAuto(value === 'auto').catch(() => false);
+        await refreshReminder();
+        ui.render();
+      },
+    ));
     if (info.status === 'permission') {
-      wrap.append(ui.settingRow('folderAllow', 'folderAllowHelp', ui.button(t('folderAllowBtn'), () => folderAction(folderBackup.allow), true)));
+      wrap.append(ui.settingRow('folderAllow', 'folderAllowHelp', manualButton('folder', t('folderAllowBtn'), true, () => saveFolderNow(folderBackup.allow))));
+      wrap.append(mode);
     } else {
-      wrap.append(ui.settingRow('folderNow', 'folderNowHelp', ui.button(t('folderNowBtn'), () => folderAction(() => folderBackup.writeNow(true)), false)));
+      wrap.append(mode);
+      wrap.append(ui.settingRow('folderNow', auto ? 'folderNowHelp' : 'folderNowHelpManual', manualButton('folder', t('folderNowBtn'), !auto && info.pending, saveFolderNow)));
       // Cosa fare nel browser perché il permesso non si debba ridare a ogni apertura
       wrap.append(ui.settingRow('folderKeep', 'folderAllowHelp', el('span')));
     }
@@ -534,18 +673,17 @@
       // Senza onSubmit la finestra restituirebbe solo «true» e il nome scritto andrebbe perso
       onSubmit: (v) => v,
     });
-    if (!values) return;
-    showBusy(t('cloudPhotoSaving'), 'online');
+    if (!values) return null;
     try {
       await cloud.saveSnapshot('photo', values.name);
-      showNotice(t('cloudPhotoSaved'), false, 'online');
+      const name = String(values.name || '').trim();
+      return { text: name ? format('manualPhotoNamed', { name, time: timeText(new Date()) }) : format('manualPhotoAt', { time: timeText(new Date()) }) };
     } catch (error) {
-      showNotice(cloudErrorText(error), true, 'online');
+      return failed(cloudErrorText(error));
     }
   }
 
   async function syncDropbox() {
-    showBusy(t('cloudSyncing'), 'online');
     await cloud.syncNow();
     if (cloud.isAuto()) {
       // Si guarda anche se altri dispositivi hanno inviato qualcosa (le schede arrivano all'uscita dalla modalità adulto)
@@ -557,12 +695,12 @@
       if (changed) {
         // Ricarica la pagina e riapre questa sezione delle impostazioni
         ui.reopenAfterReload('backup');
-        return;
+        return null;
       }
     }
-    if (cloud.hasConflict()) { await askConflict(); return; }
+    if (cloud.hasConflict()) { await askConflict(); return null; }
     const st = cloud.status();
-    showNotice(st === 'idle' ? t('cloudSynced') : t(`cloudStatus_${st}`), st !== 'idle', 'online');
+    return st === 'idle' ? { text: format('manualSyncedAt', { time: timeText(new Date()) }) } : failed(t(`cloudStatus_${st}`));
   }
 
   function cloudStatusText() {
@@ -698,6 +836,10 @@
       wrap.append(comingRow('cloudDropbox', 'cloudDropboxHelp', 'cloudConnectBtn'));
       return;
     }
+    if (cloudHintDue()) {
+      const text = t(cloud.isConnected() ? 'hintDropboxEnable' : 'hintDropboxConnect');
+      wrap.append(hintBox(hint.dropbox.auto ? `${text} ${t('hintDropboxAuto')}` : text, 'dropbox'));
+    }
     if (!cloud.isConnected()) {
       prepareLink();
       wrap.append(ui.settingRow('cloudDropbox', 'cloudDropboxHelp', ui.button(t('cloudConnectBtn'), connectDropbox, true)), privacyRow());
@@ -710,6 +852,7 @@
       wrap.append(ui.settingRow('cloudOpen', 'cloudOpenHelp', ui.button(t('cloudOpenBtn'), openProfile, false)));
       return;
     }
+    if (hint && hint.dropbox) refreshReminder();
     const status = el('p', `settings-help backup-last${['error', 'reconnect', 'full'].includes(cloud.status()) ? ' is-error' : ''}`,
       `${t('cloudConnectedPlain')} ${cloudStatusText()}`);
     status.setAttribute('role', 'status');
@@ -735,8 +878,8 @@
         ui.render();
       },
     )));
-    wrap.append(ui.settingRow('cloudSync', auto ? 'cloudSyncHelp' : 'cloudSyncHelpManual', ui.button(t('cloudSyncBtn'), syncDropbox, !auto && cloud.pending())));
-    wrap.append(ui.settingRow('cloudPhoto', 'cloudPhotoRowHelp', ui.button(t('cloudPhotoRowBtn'), saveNamedCopy, true)));
+    wrap.append(ui.settingRow('cloudSync', auto ? 'cloudSyncHelp' : 'cloudSyncHelpManual', manualButton('cloudSync', t('cloudSyncBtn'), !auto && cloud.pending(), syncDropbox)));
+    wrap.append(ui.settingRow('cloudPhoto', 'cloudPhotoRowHelp', manualButton('cloudPhoto', t('cloudPhotoRowBtn'), true, saveNamedCopy)));
     wrap.append(ui.settingRow('cloudOpen', 'cloudOpenHelp', ui.button(t('cloudOpenBtn'), openProfile, false)));
     if (cloud.isSynced()) wrap.append(ui.settingRow('cloudDevices', 'cloudDevicesRowHelp', ui.button(t('cloudDevicesBtn'), showDevices, false)));
     const off = ui.button(t('cloudDisconnectBtn'), disconnectDropbox, false);
@@ -1262,6 +1405,12 @@
     if (report.missing) notes.push(format('backupRestoredMissing', { n: report.missing }));
     if (report.packs.length) notes.push(format('backupRestoredPacks', { names: report.packs.join(', ') }));
     if (report.online && report.online.length) notes.push(format('backupRestoredOnline', { names: report.online.join(', ') }));
+    const targets = [];
+    if (report.targets && report.targets.folder && folderBackup && folderBackup.isSupported()) {
+      targets.push(report.targets.folder.name ? format('hintWhereFolder', { folder: report.targets.folder.name }) : t('hintWhereFolderNoName'));
+    }
+    if (report.targets && report.targets.dropbox && cloud && cloud.isConfigured()) targets.push(t('hintWhereDropbox'));
+    if (targets.length) notes.push(format('backupRestoredTargets', { where: targets.join(t('hintAnd')) }));
     if (report.templatesFull) notes.push(format('backupRestoredFull', { n: backup.MAX_TEMPLATES }));
     if (report.lostParts.length) {
       notes.push(format('backupRestoredLostParts', { parts: report.lostParts.map((part) => t(`backupPartName_${part}`)).join(', ') }));
@@ -1375,9 +1524,20 @@
   let reminder = { due: false, days: null };
 
   // Copie automatiche attive (Dropbox o cartella): il promemoria non serve
+  /*
+   * Copie che rendono inutile il promemoria del backup su file. In Manuale (cartella o Dropbox) contano solo se
+   * l'ultima copia ha meno di un mese: chi non tocca più «Salva adesso» o «Aggiorna adesso» torna a essere avvisato.
+   */
+  const MANUAL_FRESH_MS = 30 * 24 * 60 * 60 * 1000;
+  function fresh(date) {
+    return Boolean(date) && Date.now() - date.getTime() < MANUAL_FRESH_MS;
+  }
+
   function onlineActive() {
-    return Boolean(cloud && cloud.isConfigured() && cloud.isConnected() && cloud.isEnabledHere())
-      || Boolean(folderBackup && folderBackup.isActive());
+    const online = Boolean(cloud && cloud.isConfigured() && cloud.isConnected() && cloud.isEnabledHere())
+      && (cloud.isAuto() || fresh(cloud.lastCopy()));
+    const info = folderBackup && folderBackup.isActive() ? folderBackup.info() : null;
+    return online || Boolean(info && (info.auto || fresh(info.lastAt)));
   }
 
   /*
@@ -1393,11 +1553,14 @@
   function backupProblem() {
     const folder = folderBackup && folderBackup.info();
     if (folder && folder.status !== 'ok' && stuckSince(folder.lastAt)) return 'folder';
-    if (onlineActive() && cloud.isEnabledHere()) {
+    if (cloud && cloud.isConfigured() && cloud.isConnected() && cloud.isEnabledHere()) {
       const st = cloud.status();
       if (st === 'reconnect' || st === 'full') return 'online';
       if (st === 'error' && stuckSince(cloud.lastCopy())) return 'online';
     }
+    // Copie automatiche da ricollegare dopo un ripristino
+    if (folderHintDue()) return 'folder';
+    if (cloudHintDue()) return 'online';
     return null;
   }
 
@@ -1406,7 +1569,9 @@
   // Percorso dei pallini: ingranaggio → «Backup e ripristino» → sezione da sistemare, che si apre da sola (senza
   // ricordarlo: chiusa dall'adulto resta chiusa quando il problema è risolto)
   function markProblem(wrap, where) {
-    if (problem !== where) return;
+    // Anche la sezione con le copie da ricollegare dopo un ripristino (possono essere due: cartella e Dropbox)
+    const due = where === 'folder' ? folderHintDue() : cloudHintDue();
+    if (problem !== where && !due) return;
     wrap.classList.add('has-alert');
     wrap.classList.remove('is-collapsed');
     const toggle = wrap.querySelector('.section-toggle');
@@ -1417,6 +1582,8 @@
   }
 
   async function refreshReminder() {
+    // Promemoria «Ricollega»: se la cartella o Dropbox sono tornati attivi, la riga sparisce subito
+    if (await loadHint().catch(() => false)) ui.render();
     try {
       reminder = await backup.reminderState(onlineActive());
     } catch (error) {
@@ -1475,6 +1642,39 @@
     return box;
   }
 
+  /*
+   * Dati cancellati alla chiusura. L'app installata con Chrome o Edge (Windows, Mac, Android) usa gli stessi dati del
+   * sito aperto nel browser, che li ha già salvati prima dell'installazione: se si apre con l'archivio del tutto vuoto,
+   * il browser (o un programma di pulizia) li ha cancellati, di solito per l'opzione «cancella i dati dei siti alla
+   * chiusura». Lo si dice all'adulto in cima alle impostazioni, mai al bambino. Su iPad, iPhone e Safari l'app aggiunta
+   * alla schermata Home ha dati suoi e alla prima apertura è vuota davvero: lì l'avviso non compare.
+   * Solo per questa apertura: chiuso l'avviso non torna, a meno che i dati vengano cancellati di nuovo.
+   */
+  let wipedDismissed = false;
+
+  function dataWiped() {
+    if (wipedDismissed || !storage.startedEmpty()) return false;
+    const install = window.PicSpeak.install;
+    return !!(install && install.isStandalone() && navigator.userAgentData);
+  }
+
+  function wipedBanner() {
+    if (!dataWiped()) return null;
+    const box = el('div', 'settings-banner is-alert');
+    box.setAttribute('role', 'status');
+    const words = el('p', 'settings-banner-text');
+    words.append(el('strong', '', t('dataWipedTitle')), document.createTextNode(` ${t('dataWipedText')}`));
+    const actions = el('div', 'settings-banner-actions');
+    actions.append(
+      ui.button(t('dataWipedHow'), () => { ui.openGuideTopic('riparte-da-capo'); }, true),
+      ui.button(t('dataWipedRestore'), () => { restoreBackup(); }, false),
+      ui.button(t('close'), () => { wipedDismissed = true; ui.render(); }, false),
+    );
+    box.append(words, actions);
+    return box;
+  }
+
+  ui.addBanner(wipedBanner);
   ui.addBanner(reminderBanner);
   // Dropbox collegato o scollegato: il promemoria compare o sparisce
   if (cloud && cloud.onStatus) cloud.onStatus(() => { refreshReminder(); });

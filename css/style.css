@@ -1746,8 +1746,9 @@ body:not(.mode-adult) .grid-full-note { display: none; }
   box-shadow: none !important;
 }
 .mode-adult .symbol-cell.is-empty-cell::before { display: none; }
-/* Con la disposizione automatica (o su uno schermo troppo stretto per la griglia fissa) lo spazio non serve */
-.symbol-grid:not(.is-fixed-grid) .symbol-cell.is-empty-cell { display: none; }
+/* Pagina a griglia fissa su uno schermo troppo stretto (mostrata in automatico): lo spazio non serve.
+   Con la disposizione automatica scelta dall'adulto invece lo spazio resta, come salto nell'ordine di lettura */
+.symbol-grid.is-fixed-page:not(.is-fixed-grid) .symbol-cell.is-empty-cell { display: none; }
 .mode-adult.is-zoom-preview .symbol-cell.is-empty-cell { visibility: hidden; }
 .symbol-grid:not(.is-fixed-grid) .grid-slot { display: none; }
 
@@ -2544,3 +2545,22 @@ body:not(.mode-adult) .grid-full-note { display: none; }
 .editor-more.is-collapsed { padding-bottom: 0; }
 .editor-delete-row { margin-top: 4px; }
 .editor-look + .editor-options { margin-top: -6px; }
+
+/* Esito di un salvataggio fatto a mano, sotto il suo pulsante (verde riuscito, rosso non riuscito) */
+.manual-action { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 360px; }
+.manual-result { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.35; text-align: right; }
+.manual-result.is-ok { color: #146c2e; }
+.manual-result.is-error { color: #8a1c1c; }
+@media (max-width: 720px) {
+  .manual-action { align-items: flex-start; max-width: none; }
+  .manual-result { text-align: left; }
+}
+
+/* Copie automatiche da ricollegare dopo un ripristino: riga evidenziata con «Non serve più» */
+.backup-hint {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  width: calc(100% - 32px); box-sizing: border-box; margin: 12px 0 4px; padding: 12px 16px;
+  background: #fff4e5; color: #4a2c00; border: 1px solid #f3c98b; border-radius: 12px;
+}
+.backup-hint-text { margin: 0; flex: 1 1 280px; font-size: 14px; line-height: 1.4; }
+.settings-section > .backup-hint + .setting-row { border-top: 0; }
