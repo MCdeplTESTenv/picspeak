@@ -1532,6 +1532,39 @@
     return box;
   }
 
+  /*
+   * Dati cancellati alla chiusura. L'app installata con Chrome o Edge (Windows, Mac, Android) usa gli stessi dati del
+   * sito aperto nel browser, che li ha già salvati prima dell'installazione: se si apre con l'archivio del tutto vuoto,
+   * il browser (o un programma di pulizia) li ha cancellati, di solito per l'opzione «cancella i dati dei siti alla
+   * chiusura». Lo si dice all'adulto in cima alle impostazioni, mai al bambino. Su iPad, iPhone e Safari l'app aggiunta
+   * alla schermata Home ha dati suoi e alla prima apertura è vuota davvero: lì l'avviso non compare.
+   * Solo per questa apertura: chiuso l'avviso non torna, a meno che i dati vengano cancellati di nuovo.
+   */
+  let wipedDismissed = false;
+
+  function dataWiped() {
+    if (wipedDismissed || !storage.startedEmpty()) return false;
+    const install = window.PicSpeak.install;
+    return !!(install && install.isStandalone() && navigator.userAgentData);
+  }
+
+  function wipedBanner() {
+    if (!dataWiped()) return null;
+    const box = el('div', 'settings-banner is-alert');
+    box.setAttribute('role', 'status');
+    const words = el('p', 'settings-banner-text');
+    words.append(el('strong', '', t('dataWipedTitle')), document.createTextNode(` ${t('dataWipedText')}`));
+    const actions = el('div', 'settings-banner-actions');
+    actions.append(
+      ui.button(t('dataWipedHow'), () => { ui.openGuideTopic('riparte-da-capo'); }, true),
+      ui.button(t('dataWipedRestore'), () => { restoreBackup(); }, false),
+      ui.button(t('close'), () => { wipedDismissed = true; ui.render(); }, false),
+    );
+    box.append(words, actions);
+    return box;
+  }
+
+  ui.addBanner(wipedBanner);
   ui.addBanner(reminderBanner);
   // Dropbox collegato o scollegato: il promemoria compare o sparisce
   if (cloud && cloud.onStatus) cloud.onStatus(() => { refreshReminder(); });
