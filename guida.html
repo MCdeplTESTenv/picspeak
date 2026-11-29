@@ -1616,18 +1616,21 @@
         con l’app installata su computer o Android, in cima alle impostazioni compare l’avviso «PicSpeak si è aperto
         senza i dati salvati», con i pulsanti <strong>Come evitarlo</strong> (porta qui) e
         <strong>Ricarica un backup</strong>.</p>
-      <p>Per evitarlo, spegnete l’opzione oppure aggiungete PicSpeak ai siti che possono sempre salvare:</p>
+      <p>Per evitarlo non serve spegnere la pulizia: basta aggiungere PicSpeak alle eccezioni, così il browser continua a
+        cancellare i dati degli altri siti ma non quelli di PicSpeak. Lo stesso consiglio, in breve, è anche in
+        <span class="where"><span>Impostazioni</span><span>Sicurezza</span></span>, sotto «Conservare i dati».</p>
       <ul>
-        <li><strong>Edge:</strong> <span class="where"><span>Impostazioni</span><span>Privacy, ricerca e servizi</span><span>Scegli
-          cosa cancellare ogni volta che chiudi il browser</span></span>: spegnete «Cookie e altri dati del sito», oppure
-          aggiungete <strong>mcdepltestenv.github.io</strong> con «Aggiungi» accanto a «Non cancellare». Si arriva
-          subito alla pagina giusta scrivendo <strong>edge://settings/clearBrowsingDataOnClose</strong> nella barra degli
-          indirizzi.</li>
-        <li><strong>Chrome:</strong> <span class="where"><span>Impostazioni</span><span>Privacy e sicurezza</span><span>Impostazioni
-          sito</span><span>Dati sul dispositivo</span></span>: scegliete «Consenti ai siti di salvare dati sul
-          dispositivo», oppure aggiungete <strong>mcdepltestenv.github.io</strong> tra i siti che possono sempre salvare
-          dati. Si arriva subito alla pagina giusta scrivendo <strong>chrome://settings/content/siteData</strong> nella
-          barra degli indirizzi.</li>
+        <li><strong>Edge:</strong> scrivete <strong>edge://settings/clearBrowsingDataOnClose</strong> nella barra degli
+          indirizzi (oppure <span class="where"><span>Impostazioni</span><span>Privacy, ricerca e servizi</span><span>Scegli
+          cosa cancellare ogni volta che chiudi il browser</span></span>). Aprite la voce «Cookie e altri dati del sito»
+          e, accanto a «Non cancellare», toccate «Aggiungi» e scrivete <strong>mcdepltestenv.github.io</strong>. L’eccezione
+          sta sotto «Cookie» anche se PicSpeak non usa cookie: per Edge quella voce comprende tutti i dati che un sito
+          salva sul dispositivo, comprese le schede di PicSpeak.</li>
+        <li><strong>Chrome:</strong> scrivete <strong>chrome://settings/content/siteData</strong> nella barra degli
+          indirizzi (oppure <span class="where"><span>Impostazioni</span><span>Privacy e sicurezza</span><span>Impostazioni
+          sito</span><span>Dati sul dispositivo</span></span>). Nell’elenco dei siti che possono sempre salvare dati, cioè
+          i cui dati non vengono eliminati alla chiusura, toccate «Aggiungi» e scrivete
+          <strong>mcdepltestenv.github.io</strong>.</li>
         <li><strong>Programmi di pulizia:</strong> togliete il browser dalla pulizia automatica, o almeno i dati dei
           siti.</li>
       </ul>
