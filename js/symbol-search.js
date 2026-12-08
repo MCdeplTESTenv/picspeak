@@ -172,7 +172,9 @@
         const state = networkState();
         if (state !== 'allowed') { renderNotice(state); return; }
         // Pagina nuova: si chiede solo alle fonti che hanno ancora immagini (le altre dicono che sono finite)
-        const before = shownGroups();
+        // Si guarda la pagina prima di quella chiesta (non quella mostrata: tornando su una pagina da riprovare
+        // potrebbero essere diverse)
+        const before = page === 2 ? last.groups : { ...last.groups, ...(paging.pages.get(page - 1) || {}) };
         const ids = webIdsIn(before);
         const token = ++paging.token;
         const loading = {};

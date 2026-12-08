@@ -86,6 +86,7 @@
   async function readLimited(response) {
     const declared = Number(response.headers.get('content-length'));
     if (declared > MAX_JSON_BYTES) throw new Error('too-big');
+    // Ripiego per i browser senza lettura a blocchi: qui il limite conta i caratteri, non i byte (quasi uguale)
     if (!response.body || typeof response.body.getReader !== 'function' || typeof TextDecoder !== 'function') {
       const text = await response.text();
       if (text.length > MAX_JSON_BYTES) throw new Error('too-big');
