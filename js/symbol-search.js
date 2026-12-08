@@ -167,6 +167,10 @@
           scrollToWeb();
           return;
         }
+        // Pagina nuova: va su internet, quindi si ricontrollano «Ricerca online» e «Solo Wi-Fi» (la rete può essere
+        // cambiata a finestra aperta); se ora non si può, resta la pagina attuale e compare l'avviso
+        const state = networkState();
+        if (state !== 'allowed') { renderNotice(state); return; }
         // Pagina nuova: si chiede solo alle fonti che hanno ancora immagini (le altre dicono che sono finite)
         const before = shownGroups();
         const ids = webIdsIn(before);

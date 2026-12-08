@@ -82,6 +82,32 @@
     return LICENSE_HOSTS.test(host) ? https : '';
   }
 
+  // Legge la risposta a blocchi e si ferma appena supera il limite: una risposta enorme non riempie la memoria
+  async function readLimited(response) {
+    const declared = Number(response.headers.get('content-length'));
+    if (declared > MAX_JSON_BYTES) throw new Error('too-big');
+    if (!response.body || typeof response.body.getReader !== 'function' || typeof TextDecoder !== 'function') {
+      const text = await response.text();
+      if (text.length > MAX_JSON_BYTES) throw new Error('too-big');
+      return text;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_BYTES) {
+        reader.cancel().catch(() => {});
+        throw new Error('too-big');
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  }
+
   async function fetchJson(url) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -90,9 +116,7 @@
         signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', mode: 'cors',
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = await response.text();
-      if (text.length > MAX_JSON_BYTES) throw new Error('too-big');
-      return JSON.parse(text);
+      return JSON.parse(await readLimited(response));
     } finally {
       clearTimeout(timer);
     }
