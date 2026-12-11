@@ -3,10 +3,10 @@
  * Solo opacità e piccoli spostamenti, brevi; con «riduci movimento» nessuna transizione e frase già composta.
  */
 
-.hero-text { padding-bottom: 8px; }
+.hero-text { padding-bottom: 36px; }
 .hero-text .wrap > div { max-width: 760px; }
 
-.story { padding: 12px 0 28px; }
+.story { padding: 28px 0; background: var(--soft); }
 .story-grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
 
 /* ---------- Tabella di esempio ---------- */
@@ -110,7 +110,7 @@
   top: 0;
   z-index: 1;
   padding: 10px 0;
-  background: var(--bg);
+  background: var(--soft);
 }
 .story.live .step {
   min-height: 55vh;
