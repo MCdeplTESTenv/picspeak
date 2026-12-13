@@ -351,12 +351,19 @@
     });
   }
 
-  // Guida all'uso: pagina statica dello stesso sito (funziona anche offline)
-  function openGuide() {
-    window.location.assign('guida.html');
+  // Guida all'uso: una pagina statica per lingua, dello stesso sito (funziona anche offline), come la privacy.
+  // Le tre pagine hanno le stesse sezioni con le stesse àncore
+  const GUIDE_PAGES = { it: 'guida.html', en: 'guida-en.html', es: 'guida-es.html' };
+
+  function guidePage() {
+    return GUIDE_PAGES[i18n.language] || GUIDE_PAGES.it;
   }
 
-  // Sezione della guida che spiega una sezione delle impostazioni (titolo della sezione → àncora in guida.html).
+  function openGuide() {
+    window.location.assign(guidePage());
+  }
+
+  // Sezione della guida che spiega una sezione delle impostazioni (titolo della sezione → àncora, uguale nelle tre guide).
   // Il testo sotto la voce resta di una frase: i dettagli si leggono qui, senza uscire dalle impostazioni.
   const GUIDE_TOPICS = {
     secTplTitle: 'schede-pronte', secMyTplTitle: 'modelli', secObfTitle: 'altre-app', secLayoutTitle: 'posizioni',
@@ -366,7 +373,7 @@
     habitsFileTitle: 'previsione', ctxTitle: 'contesti', ctxBuiltinTitle: 'contesti-pronti', secColorsTitle: 'aspetto',
     secQuickTitle: 'pulsanti-rapidi', secTouchTitle: 'tocco', secSentenceOptTitle: 'frase', secBackupLocalTitle: 'backup',
     secFolderTitle: 'backup-cartella', secBackupOnlineTitle: 'backup-online', secBackupRestoreTitle: 'ripristino',
-    secSourcesOnlineTitle: 'simboli', secSourcesWebTitle: 'simboli',
+    secSourcesOnlineTitle: 'simboli', secSourcesWebTitle: 'simboli', secLanguageTitle: 'lingua',
   };
 
   // La guida si apre in una finestra sopra le impostazioni: chiudendola si torna dove si era
@@ -379,7 +386,7 @@
         const frame = document.createElement('iframe');
         frame.className = 'guide-frame';
         frame.title = t('secGuideTitle');
-        frame.src = `guida.html#${encodeURIComponent(anchor)}`;
+        frame.src = `${guidePage()}#${encodeURIComponent(anchor)}`;
         return frame;
       },
     }).then(() => el.dialog.classList.remove('is-wide'));
@@ -1260,7 +1267,7 @@
       line.append(creditAnchor(src.site, t('srcSiteLink').replace('{name}', src.siteName)), ` · ${t('srcLicenseVarious')}`);
       return line;
     }
-    const deed = i18n.language === 'it' ? 'deed.it' : 'deed.en';
+    const deed = ['it', 'es'].includes(i18n.language) ? `deed.${i18n.language}` : 'deed.en';
     line.append(
       creditAnchor(src.site, t('srcSiteLink').replace('{name}', t(src.nameKey))),
       ` · ${t('srcLicenseLabel')} `,
@@ -1488,7 +1495,9 @@
       add(t('creditsOther'), inner);
     }
     // Immagini libere da internet (Openverse, Wikimedia Commons): autore, licenza e pagina di ognuna
+    // Come per i simboli: la riga c'è se le immagini sono già usate o se una delle due fonti è accesa
     const web = data.searchableImages().filter((image) => symbols.WEB_IDS.includes(image.source));
+    const webOn = web.length > 0 || symbols.WEB_IDS.some((id) => sources[id]);
     if (web.length) {
       const inner = document.createElement('ul');
       web.slice(0, 500).forEach((image) => {
@@ -1502,9 +1511,14 @@
         inner.append(li);
       });
       add(`${t('creditsWeb')} ${t('creditsChanged')}`, inner);
+    } else if (webOn) {
+      add(t('creditsWeb'));
     }
     if (used.has('photo')) add(t('creditsPhotos'));
-    add(t('creditsPrivacy'));
+    // Privacy: ogni servizio è nominato solo se la sua fonte è attiva o già usata
+    const twemojiOn = used.has('twemoji') || sources.twemoji;
+    add([t('creditsPrivacy'), twemojiOn ? t('creditsPrivacyTwemoji') : '', webOn ? t('creditsPrivacyWeb') : '',
+      t('creditsPrivacyEnd')].filter(Boolean).join(' '));
     add(`${t('creditsCode')} `, creditLink('https://github.com/MCdeplTESTenv/picspeak', 'github.com/MCdeplTESTenv/picspeak'));
     return ul;
   }
@@ -1521,8 +1535,8 @@
   }
 
   // Novità delle versioni: una pagina per lingua, quella della lingua del tool (come la privacy), dal sito stesso
-  // e quindi anche senza internet
-  const NEWS_PAGES = { it: 'novita.html', en: 'novita-en.html' };
+  // e quindi anche senza internet. In spagnolo (per ora) si apre quella inglese
+  const NEWS_PAGES = { it: 'novita.html', en: 'novita-en.html', es: 'novita-en.html' };
 
   // Accanto ai crediti: la versione in uso e le novità di ogni versione
   function renderVersionSection() {
